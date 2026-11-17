@@ -1,0 +1,71 @@
+{
+  "name": "video-studio",
+  "version": "0.1.0",
+  "description": "Agentic video studio on Claude Code",
+  "main": "electron/main.mjs",
+  "scripts": {
+    "dev": "vite build && electron .",
+    "build": "vite build",
+    "test": "node --test test/*.test.mjs",
+    "spike": "node scripts/spike.mjs",
+    "dist": "vite build && electron-builder --mac dmg"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.322",
+    "@remotion/bundler": "^4.0.543",
+    "@remotion/google-fonts": "4.0.543",
+    "@remotion/player": "^4.0.543",
+    "@remotion/renderer": "^4.0.543",
+    "@vitejs/plugin-react": "^6.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.543",
+    "vite": "^8.3.8",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^45.3.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.0.2"
+  },
+  "build": {
+    "appId": "dev.storyforge.app",
+    "productName": "Storyforge",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**",
+      "core/**",
+      "dist/**",
+      "template/**",
+      "skills-plugin/**",
+      "presets/**",
+      "package.json",
+      "!**/.cache/**"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.video",
+      "identity": null,
+      "icon": "build/icon.icns"
+    },
+    "dmg": {
+      "title": "Storyforge"
+    }
+  }
+}

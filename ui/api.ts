@@ -1,0 +1,81 @@
+export type Clip = {
+  id: string; track: string; type: 'scene' | 'video' | 'image' | 'audio' | 'text'; start: number; duration: number;
+  name?: string; scene?: string; brief?: string; src?: string; trimBefore?: number; sourceDuration?: number;
+  volume?: number; opacity?: number; scale?: number; x?: number; y?: number; fadeIn?: number; fadeOut?: number;
+  text?: string; fontSize?: number; color?: string; background?: string; align?: 'top' | 'center' | 'bottom'; fontWeight?: number;
+  speed?: number; transition?: 'fade' | 'slide' | 'zoom' | 'wipe'; fit?: 'contain' | 'cover';
+};
+export type Track = {id: string; kind: 'video' | 'audio'; name: string; muted?: boolean; hidden?: boolean; locked?: boolean};
+export type Media = {src: string; type: 'video' | 'audio' | 'image'; duration: number; width?: number; height?: number; hasAudio?: boolean; thumb?: string | null};
+export type Project = {title: string; fps: number; width: number; height: number; style: string; tracks: Track[]; clips: Clip[]; media: Media[]};
+export type Snapshot = {project: Project; canUndo: boolean; canRedo: boolean};
+export type AgentEvent = {type: 'text' | 'tool' | 'done' | 'error'; text?: string; tool?: string; file?: string; cost?: number; ms?: number; at: number};
+export type Agent = {id: string; role: Role; name: string; model: string; color: string; status: 'running' | 'done' | 'error'; log: AgentEvent[]; focus: string | null; startedAt: number; retryable?: boolean; parent?: string; parentName?: string; purpose?: string; capabilities?: string[]};
+export type LibraryItem = {
+  id: string; source: 'preset' | 'prompt-motion' | 'reference'; kind: 'prompt' | 'skill'; title: string; categories: string[]; prompt?: string | null;
+  creator?: string; credit?: string; url?: string; poster?: string; preview?: string; skill?: {install?: string; repo?: string} | null; palette?: string[]; thumb?: string; summary?: string; format?: string; traits?: {typography: string; motion: string; pacing: string; composition: string};
+};
+export type Shot = {name: string; durationInFrames: number; brief: string};
+export type Plan = {title: string; style: string; shots: Shot[]; assets?: string[]};
+export type Direction = {title: string; prompt: string};
+export type Commit = {sha: string; when: string; message: string};
+
+declare global {
+  interface Window {
+    studio: {
+      call: <T = any>(channel: string, ...args: any[]) => Promise<T>;
+      on: (channel: string, cb: (data: any) => void) => () => void;
+      pathForFile: (f: File) => string;
+    };
+  }
+}
+
+export const call = <T = any,>(channel: string, ...args: any[]) => window.studio.call<T>(channel, ...args);
+export const on = (channel: string, cb: (data: any) => void) => window.studio.on(channel, cb);
+export const op = (name: string, args: object) => call<string | string[] | null>('op', name, args);
+
+export const end = (c: Clip) => c.start + c.duration;
+export const projectDuration = (p: Project) => Math.max(0, ...p.clips.map(end));
+export const modelLabel = (m: string) => (m.includes('fable') ? 'Fable' : m.includes('opus') ? 'Opus' : m.includes('sonnet') ? 'Sonnet' : m.includes('haiku') ? 'Haiku' : m);
+export type Role = 'orchestrator' | 'director' | 'builder' | 'reviewer' | 'editor' | 'scout' | 'specialist';
+export type CustomAgent = {name: string; instructions: string; model: string};
+export type Settings = {concurrency: number; models: Record<Role, string>; available: string[]; customAgents: CustomAgent[]; disabledSkills: string[]; rules: Partial<Record<Role, string>>};
+export type Skill = {id: string; name: string; description: string; builtin: boolean; source: string | null; enabled: boolean};
+export const ROLE_NAME: Record<Role, string> = {orchestrator: 'Orchestrator', director: 'Director', builder: 'Builders', reviewer: 'Reviewer', editor: 'Editor', scout: 'Scout', specialist: 'Specialists'};
+
+// Links pasted into prompts are shown as their own chips with the platform they come from.
+const PLATFORMS: [RegExp, string][] = [[/instagram\.com/, 'Instagram'], [/(facebook\.com|fb\.watch)/, 'Facebook'], [/tiktok\.com/, 'TikTok'], [/(youtube\.com|youtu\.be)/, 'YouTube'], [/vimeo\.com/, 'Vimeo'], [/(twitter\.com|x\.com)/, 'X'], [/dribbble\.com/, 'Dribbble'], [/behance\.net/, 'Behance'], [/github\.com/, 'GitHub']];
+export const platformOf = (url: string) => PLATFORMS.find(([re]) => re.test(url))?.[1] ?? 'Link';
+export const linksIn = (text: string) => [...new Set(text.match(/https?:\/\/[^\s<>"')]+/g) ?? [])];
+// Settings changes are announced so every open picker stays in sync.
+export const saveSettings = async (patch: Partial<Omit<Settings, 'available'>>) => {
+  await call('settings:set', patch);
+  window.dispatchEvent(new Event('vs-settings'));
+};
+export const tc = (frame: number, fps: number) => {
+  const s = Math.floor(frame / fps);
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}:${String(Math.floor(frame % fps)).padStart(2, '0')}`;
+};
+
+export function snap(value: number, points: number[], threshold: number) {
+  let best = value;
+  let dist = threshold + 1;
+  for (const pt of points) {
+    const d = Math.abs(pt - value);
+    if (d < dist) [best, dist] = [pt, d];
+  }
+  return dist <= threshold ? best : value;
+}
+
+// One colour per agent, shared by avatars, the roster and @tags in prompts.
+export const AGENT_COLORS: Record<string, string> = {orchestrator: '#f783ac', director: '#ff6b6b', builder: '#fcc419', reviewer: '#22b8cf', editor: '#4dabf7', scout: '#51cf66', specialist: '#b197fc'};
+const CUSTOM_COLORS = ['#f06595', '#ff922b', '#94d82d', '#b197fc', '#20c997', '#e599f7'];
+export const agentColor = (name: string) => AGENT_COLORS[name.toLowerCase()] ?? CUSTOM_COLORS[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % CUSTOM_COLORS.length];
+
+// A real timeline change made by an agent, acted out by a short-lived cursor.
+export type Gesture = {
+  id: string; agentId: string; name: string; role: Agent['role']; color: string; clipId: string;
+  kind: 'move' | 'trim' | 'split' | 'add' | 'delete' | 'update';
+  from: {start: number; duration: number; track: string}; to: {start: number; duration: number; track: string};
+  edge?: 'left' | 'right'; at?: number;
+};
