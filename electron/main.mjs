@@ -24,21 +24,38 @@ const send = (ch, data) => win?.webContents.send(ch, data);
 
 // ---- auth: secrets are encrypted with the macOS Keychain-backed safeStorage, never written in plain text ----
 const authFile = () => path.join(app.getPath('userData'), 'auth.json');
-function readAuth() {
+// The sync safeStorage calls block the main process on the macOS Keychain (and its access prompt), freezing the app.
+// Use the async API and decrypt at most once per session.
+const readAuthFile = () => {
   try {
-    const a = JSON.parse(fs.readFileSync(authFile(), 'utf8'));
-    return {mode: a.mode, secret: a.secret ? safeStorage.decryptString(Buffer.from(a.secret, 'base64')) : undefined};
+    return JSON.parse(fs.readFileSync(authFile(), 'utf8'));
   } catch {
     return {mode: 'local'};
   }
+};
+let authCache = null;
+async function readAuth() {
+  if (authCache) return authCache;
+  const a = readAuthFile();
+  let secret;
+  if (a.secret) {
+    try {
+      secret = (await safeStorage.decryptStringAsync(Buffer.from(a.secret, 'base64'))).result;
+    } catch {}
+  }
+  return (authCache = {mode: a.mode ?? 'local', secret});
 }
-function writeAuth({mode, secret}) {
+async function writeAuth({mode, secret}) {
   if (!['local', 'token', 'apiKey'].includes(mode)) throw new Error('Unknown auth mode');
-  if (secret && !safeStorage.isEncryptionAvailable()) throw new Error('Keychain encryption is not available');
-  const prev = readAuth();
-  const keep = secret ?? (prev.mode === mode ? prev.secret : undefined);
-  fs.writeFileSync(authFile(), JSON.stringify({mode, secret: keep ? safeStorage.encryptString(keep).toString('base64') : undefined}), {mode: 0o600});
-  if (studio) studio.auth = readAuth();
+  const prev = readAuthFile();
+  let enc;
+  if (secret) {
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Keychain encryption is not available');
+    enc = (await safeStorage.encryptStringAsync(secret)).toString('base64');
+  } else if (prev.mode === mode) enc = prev.secret; // keep the saved secret without touching the Keychain
+  fs.writeFileSync(authFile(), JSON.stringify({mode, secret: enc}), {mode: 0o600});
+  authCache = secret ? {mode, secret} : mode === 'local' ? {mode} : null;
+  if (studio) studio.auth = await readAuth();
 }
 
 // ---- settings: parallelism and the model each agent role runs on ----
@@ -88,7 +105,7 @@ const handlers = {
     studio?.removeAllListeners();
     await preview?.close();
     const dir = await P.openProject(name);
-    studio = new Studio(dir, readAuth());
+    studio = new Studio(dir, await readAuth());
     applySettings();
     for (const ev of ['project', 'agent', 'agents-cleared', 'scenes', 'plan', 'gesture']) studio.on(ev, (d) => send(ev, d));
     preview = await P.startPreview(dir);
@@ -164,7 +181,7 @@ const handlers = {
     const dir = path.join(P.projectsRoot, 'library', 'scout');
     fs.mkdirSync(dir, {recursive: true});
     const s = readSettings();
-    const ref = await studyReference({dir, url: file ? undefined : url, file, note, common: {cwd: dir, auth: readAuth(), abortController: new AbortController(), model: s.models.scout ?? ROLE_MODELS.scout, rules: s.rules.scout, extra: S.skillOptions(s.disabledSkills)}, drive: drain});
+    const ref = await studyReference({dir, url: file ? undefined : url, file, note, common: {cwd: dir, auth: await readAuth(), abortController: new AbortController(), model: s.models.scout ?? ROLE_MODELS.scout, rules: s.rules.scout, extra: S.skillOptions(s.disabledSkills)}, drive: drain});
     if (url) Space.markStudied(url, ref.id);
     logAction({project: null, agent: 'Scout', role: 'scout', kind: 'done', detail: `Studied ${url ?? path.basename(file)}: saved "${ref.title}"`});
     return ref;
@@ -235,12 +252,12 @@ const handlers = {
     return n;
   },
   'auth:get': () => {
-    const a = readAuth();
-    return {mode: a.mode, hasSecret: !!a.secret};
+    const a = readAuthFile();
+    return {mode: a.mode ?? 'local', hasSecret: !!a.secret};
   },
   'auth:set': (a) => writeAuth(a),
   'auth:test': async () => {
-    for await (const e of ping({auth: readAuth()})) {
+    for await (const e of ping({auth: await readAuth()})) {
       if (e.type === 'done') return {ok: true};
       if (e.type === 'error') return {ok: false, error: e.text};
     }

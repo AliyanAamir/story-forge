@@ -139,67 +139,177 @@ export function ProjectPicker({onOpen, run, toast, dragging, droppedPaths}: {onO
 }
 
 const MODES = [
-  {id: 'local', label: 'Claude Code login', hint: 'Uses the Claude Code you are already signed into on this Mac (run `claude` once and log in). Bills your Claude subscription.'},
-  {id: 'token', label: 'Setup token', hint: 'Run `claude setup-token` in Terminal and paste the token. Bills your Claude subscription. Stored encrypted in your Keychain.'},
-  {id: 'apiKey', label: 'API key', hint: 'A Claude Console API key (sk-ant-…). Billed per use. Stored encrypted in your Keychain.'},
-];
+  {id: 'local', label: 'Claude Code login', tag: 'Subscription', blurb: 'Use the Claude Code you are signed into on this Mac.'},
+  {id: 'token', label: 'Setup token', tag: 'Subscription', blurb: 'A long-lived token from your Claude subscription.'},
+  {id: 'apiKey', label: 'API key', tag: 'Pay per use', blurb: 'A Claude Console key, billed per request.'},
+] as const;
+type Mode = (typeof MODES)[number]['id'];
+
+const ROLE_JOB: Record<Role, string> = {
+  orchestrator: 'Runs the job and hands out work',
+  director: 'Plans scenes from your brief',
+  builder: 'Write each scene',
+  reviewer: 'Checks scenes and asks for fixes',
+  editor: 'Makes the changes you ask for',
+  scout: 'Studies reference videos',
+  specialist: 'Experts brought in when needed',
+};
+
+function CopyCmd({cmd}: {cmd: string}) {
+  const [done, setDone] = useState(false);
+  return (
+    <span className="cmd">
+      <code>{cmd}</code>
+      <button className="icon" title="Copy" onClick={() => navigator.clipboard.writeText(cmd).then(() => (setDone(true), setTimeout(() => setDone(false), 1400)))}>
+        <Icon name={done ? 'check' : 'copy'} size={13} />
+      </button>
+    </span>
+  );
+}
 
 export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: Promise<T>) => Promise<T | undefined>}) {
-  const [mode, setMode] = useState('local');
+  const [tab, setTab] = useState<'access' | 'agents'>('access');
+  const [mode, setMode] = useState<Mode>('local');
+  const [savedMode, setSavedMode] = useState<Mode>('local');
   const [hasSecret, setHasSecret] = useState(false);
   const [secret, setSecret] = useState('');
-  const [test, setTest] = useState<string | null>(null);
+  const [reveal, setReveal] = useState(false);
+  const [test, setTest] = useState<{state: 'busy' | 'ok' | 'fail'; text: string} | null>(null);
+  const [saving, setSaving] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   useEffect(() => {
-    call('auth:get').then((a) => (setMode(a.mode), setHasSecret(a.hasSecret)));
+    call('auth:get').then((a) => (setMode(a.mode), setSavedMode(a.mode), setHasSecret(a.hasSecret)));
     call<Settings>('settings:get').then(setSettings);
   }, []);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+
+  const needsSecret = mode !== 'local' && !secret && !(hasSecret && mode === savedMode);
   const save = async () => {
     await run(call('auth:set', {mode, secret: secret || undefined}));
     if (settings) await run(saveSettings({concurrency: settings.concurrency, models: settings.models}));
+    setHasSecret(mode !== 'local' && (secret ? true : hasSecret && mode === savedMode));
+    setSavedMode(mode);
     setSecret('');
-    setHasSecret(mode !== 'local' && (hasSecret || !!secret));
   };
   const doTest = async () => {
+    setTest({state: 'busy', text: 'Testing…'});
     await save();
-    setTest('Testing…');
     const r = await run(call<{ok: boolean; error?: string}>('auth:test'));
-    setTest(r?.ok ? '✓ Connected' : `✕ ${r?.error ?? 'Failed'}`);
+    setTest(r?.ok ? {state: 'ok', text: 'Connected'} : {state: 'fail', text: r?.error ?? 'Could not connect'});
   };
+  const saveAndClose = async () => {
+    setSaving(true);
+    await save();
+    setSaving(false);
+    onClose();
+  };
+  const pick = (m: Mode) => (setMode(m), setSecret(''), setReveal(false), setTest(null));
+
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-body" onClick={(e) => e.stopPropagation()}>
-        <div className="row"><h2>Claude access</h2><span className="spacer" /><button className="icon" onClick={onClose}><Icon name="x" size={14} /></button></div>
-        {MODES.map((m) => (
-          <label key={m.id} className={`auth-option ${mode === m.id ? 'on' : ''}`}>
-            <input type="radio" name="mode" checked={mode === m.id} onChange={() => (setMode(m.id), setTest(null))} />
-            <div><b>{m.label}</b><p className="muted small">{m.hint}</p></div>
-          </label>
-        ))}
-        {mode !== 'local' && (
-          <input type="password" placeholder={hasSecret ? '•••••••• saved (paste to replace)' : mode === 'token' ? 'Paste setup token' : 'Paste API key'} value={secret} onChange={(e) => setSecret(e.target.value.trim())} />
-        )}
-        {settings && (
-          <>
-            <h3>Agents</h3>
-            <div className="role-grid">
-              {(Object.keys(ROLE_NAME) as Role[]).map((r) => (
-                <label key={r} className="field"><span>{ROLE_NAME[r]}</span>
-                  <select value={settings.models[r]} onChange={(e) => setSettings({...settings, models: {...settings.models, [r]: e.target.value}})}>
-                    {settings.available.map((m) => <option key={m} value={m}>{modelLabel(m)}</option>)}
-                  </select>
-                </label>
-              ))}
+      <div className="modal-body settings" onClick={(e) => e.stopPropagation()}>
+        <nav className="settings-nav">
+          <h2>Settings</h2>
+          <button className={tab === 'access' ? 'on' : ''} onClick={() => setTab('access')}><Icon name="lock" size={14} /> Claude access</button>
+          <button className={tab === 'agents' ? 'on' : ''} onClick={() => setTab('agents')}><Icon name="sparkles" size={14} /> Agents</button>
+        </nav>
+        <div className="settings-main">
+          <div className="settings-head">
+            <div>
+              <h3>{tab === 'access' ? 'Claude access' : 'Agents'}</h3>
+              <p className="muted small">{tab === 'access' ? 'How Storyforge signs in to Claude.' : 'Which model each agent runs on, and how many work at once.'}</p>
             </div>
-            <label className="field"><span>Parallel agents</span><input type="number" min={1} max={8} value={settings.concurrency} onChange={(e) => setSettings({...settings, concurrency: Number(e.target.value)})} /></label>
-            <p className="muted small">Any model can do any job. Defaults: Fable plans and reviews, Opus builds and edits. Faster models (Sonnet, Haiku) save usage; more parallel agents use your limits faster.</p>
-          </>
-        )}
-        <div className="row">
-          <span className="small">{test}</span>
-          <span className="spacer" />
-          <button className="ghost" onClick={doTest}>Test connection</button>
-          <button className="primary" onClick={async () => (await save(), onClose())}>Save</button>
+            <button className="icon" onClick={onClose} title="Close"><Icon name="x" size={14} /></button>
+          </div>
+
+          <div className="settings-scroll">
+            {tab === 'access' && (
+              <>
+                <div className="mode-grid" role="radiogroup">
+                  {MODES.map((m) => (
+                    <button key={m.id} role="radio" aria-checked={mode === m.id} className={`mode-card ${mode === m.id ? 'on' : ''}`} onClick={() => pick(m.id)}>
+                      <span className="mode-top"><b>{m.label}</b>{savedMode === m.id && <span className="pill ok">In use</span>}</span>
+                      <span className="muted small">{m.blurb}</span>
+                      <span className={`pill ${m.id === 'apiKey' ? 'warn' : ''}`}>{m.tag}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mode-detail">
+                  {mode === 'local' && (
+                    <ol className="steps">
+                      <li>Open Terminal and run <CopyCmd cmd="claude" /></li>
+                      <li>Log in once. Storyforge will use that session.</li>
+                    </ol>
+                  )}
+                  {mode !== 'local' && (
+                    <>
+                      <ol className="steps">
+                        {mode === 'token'
+                          ? <li>In Terminal, run <CopyCmd cmd="claude setup-token" /></li>
+                          : <li>Create a key at <a onClick={() => call('open:external', 'https://console.anthropic.com/settings/keys')}>console.anthropic.com</a></li>}
+                        <li>Paste it below. It is encrypted in your Keychain.</li>
+                      </ol>
+                      <div className="secret">
+                        <Icon name="lock" size={14} />
+                        <input
+                          autoFocus
+                          type={reveal ? 'text' : 'password'}
+                          spellCheck={false}
+                          placeholder={hasSecret && mode === savedMode ? 'Saved. Paste a new one to replace it' : mode === 'token' ? 'sk-ant-oat…' : 'sk-ant-api…'}
+                          value={secret}
+                          onChange={(e) => (setSecret(e.target.value.trim()), setTest(null))}
+                          onKeyDown={(e) => e.key === 'Enter' && !needsSecret && saveAndClose()}
+                        />
+                        <button className="icon" title={reveal ? 'Hide' : 'Show'} onClick={() => setReveal(!reveal)}><Icon name={reveal ? 'eyeOff' : 'eye'} size={14} /></button>
+                      </div>
+                      {hasSecret && mode === savedMode && !secret && <p className="small saved-note"><Icon name="check" size={12} /> A {mode === 'token' ? 'token' : 'key'} is saved</p>}
+                    </>
+                  )}
+                  <div className="row test-row">
+                    <button className="ghost small" disabled={needsSecret || test?.state === 'busy'} onClick={doTest}>Test connection</button>
+                    {test && <span className={`test ${test.state}`}>{test.state === 'ok' && <Icon name="check" size={12} />}{test.text}</span>}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {tab === 'agents' && settings && (
+              <>
+                <div className="role-list">
+                  {(Object.keys(ROLE_NAME) as Role[]).map((r) => (
+                    <div key={r} className="role-row">
+                      <div className="role-info"><b>{ROLE_NAME[r]}</b><span className="muted small">{ROLE_JOB[r]}</span></div>
+                      <div className="seg model-seg">
+                        {settings.available.map((m) => (
+                          <button key={m} className={settings.models[r] === m ? 'on' : ''} onClick={() => setSettings({...settings, models: {...settings.models, [r]: m}})}>{modelLabel(m)}</button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="role-row parallel">
+                  <div className="role-info"><b>Parallel agents</b><span className="muted small">More agents finish sooner but use your limits faster.</span></div>
+                  <div className="stepper">
+                    <button disabled={settings.concurrency <= 1} onClick={() => setSettings({...settings, concurrency: settings.concurrency - 1})}>−</button>
+                    <span>{settings.concurrency}</span>
+                    <button disabled={settings.concurrency >= 8} onClick={() => setSettings({...settings, concurrency: settings.concurrency + 1})}><Icon name="plus" size={12} /></button>
+                  </div>
+                </div>
+                <p className="muted small hint">Any model can do any job. Fable and Opus give the best results; Sonnet and Haiku are faster and use less of your plan.</p>
+              </>
+            )}
+          </div>
+
+          <div className="settings-foot">
+            <span className="spacer" />
+            <button className="ghost" onClick={onClose}>Cancel</button>
+            <button className="primary" disabled={needsSecret || saving} onClick={saveAndClose}>{saving ? 'Saving…' : 'Save'}</button>
+          </div>
         </div>
       </div>
     </div>
