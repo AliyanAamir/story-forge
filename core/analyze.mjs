@@ -3,8 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {ff, probe, waveform, PEAKS_PER_SEC} from './project.mjs';
-import {prepare, renderStills} from './render.mjs';
+import {renderStills} from './render.mjs';
 import {VISUAL} from './timeline.mjs';
+import {cachedWords, wordAt} from './transcribe.mjs';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const jpeg = (file) => ({type: 'image', data: fs.readFileSync(file).toString('base64'), mimeType: 'image/jpeg'});
@@ -144,7 +145,7 @@ export async function watchTimeline(dir, project, {from = 0, to, max = 16} = {})
     frames = [...new Set(cutPick.flatMap((c) => [c - 1, c]))].sort((a, b) => a - b).slice(0, max);
   }
   const issues = review(dir, project, {from, end});
-  const stills = await renderStills(dir, project, frames, {prepared: await prepare(dir, project)});
+  const stills = await renderStills(dir, project, frames);
   const sec = (f) => r2(f / project.fps);
   return {
     summary: {
@@ -203,8 +204,13 @@ export function review(dir, project, {from = 0, end} = {}) {
       const sp = c.speed ?? 1;
       const inT = (c.trimBefore ?? 0) / fps;
       const outT = inT + (c.duration * sp) / fps;
-      if (c.trimBefore > 0 && levelAt(peaks, inT) > 0.45) issues.push(`${label} starts in the middle of sound at source ${r2(inT)}s (likely a clipped word); move the in point into a pause.`);
-      if (outT < (m?.duration ?? Infinity) - 0.1 && levelAt(peaks, outT) > 0.45) issues.push(`${label} ends in the middle of sound at source ${r2(outT)}s (likely a clipped word); move the out point into a pause or add a short fadeOut.`);
+      const words = cachedWords(dir, c.src);
+      const wIn = c.trimBefore > 0 && wordAt(words, inT);
+      const wOut = outT < (m?.duration ?? Infinity) - 0.1 && wordAt(words, outT);
+      if (wIn) issues.push(`${label} starts inside the word "${wIn.word}" (source ${wIn.start}-${wIn.end}s); start at ${r2(Math.max(0, wIn.start - 0.05))}s or after ${wIn.end}s.`);
+      else if (!words && c.trimBefore > 0 && levelAt(peaks, inT) > 0.45) issues.push(`${label} starts in the middle of sound at source ${r2(inT)}s (likely a clipped word); move the in point into a pause.`);
+      if (wOut) issues.push(`${label} ends inside the word "${wOut.word}" (source ${wOut.start}-${wOut.end}s); end at ${r2(wOut.end + 0.08)}s or before ${wOut.start}s.`);
+      else if (!words && outT < (m?.duration ?? Infinity) - 0.1 && levelAt(peaks, outT) > 0.45) issues.push(`${label} ends in the middle of sound at source ${r2(outT)}s (likely a clipped word); move the out point into a pause or add a short fadeOut.`);
     }
   }
   // the same source continuing on the next clip with a small skip reads as a jump cut
@@ -215,9 +221,20 @@ export function review(dir, project, {from = 0, end} = {}) {
     for (let i = 1; i < list.length; i++) {
       const [a, b] = [list[i - 1], list[i]];
       const skip = (b.trimBefore ?? 0) - ((a.trimBefore ?? 0) + a.duration * (a.speed ?? 1));
-      if (a.src === b.src && b.start === a.start + a.duration && skip > 0 && skip < fps * 1.5) issues.push(`Jump cut at ${sec(b.start)}s: same shot of ${a.src} skips ${sec(skip)}s. Fine for talking-head pacing; otherwise cover it with a different shot or a punch-in (scale 1.15).`);
+      if (a.src === b.src && b.start === a.start + a.duration && skip > 0 && skip < fps * 1.5 && (a.motion ?? 'none') === (b.motion ?? 'none') && (a.scale ?? 1) === (b.scale ?? 1)) issues.push(`Jump cut at ${sec(b.start)}s: same shot of ${a.src} skips ${sec(skip)}s. Fine for talking-head pacing; otherwise cover it with a different shot or a punch-in (scale 1.15).`);
     }
   }
   if (!project.clips.some((c) => c.type === 'audio' || (c.type === 'video' && project.media?.find((x) => x.src === c.src)?.hasAudio))) issues.push('No sound anywhere: social video almost always needs music, voice or footage sound.');
+  // finishing: a talking cut needs a music bed, ducking, captions, and transitions where the take changes
+  const talk = clips.filter((c) => c.type === 'video' && !muted.has(c.track) && (c.volume ?? 1) > 0 && project.media?.find((x) => x.src === c.src)?.hasAudio && c.role !== 'music');
+  const talkSecs = talk.reduce((n, c) => n + c.duration, 0) / fps;
+  const music = clips.filter((c) => c.type === 'audio' && (c.role === 'music' || c.duck !== undefined));
+  if (talkSecs > 8 && !music.length) issues.push(`No music bed under ${Math.round(talkSecs)}s of talking footage: call compose_music (it places the bed and ducks it under the voice).`);
+  if (music.length && talkSecs > 3 && music.some((c) => !c.volumeKeys?.length)) issues.push('Music is not ducked under the voice: set duck on the music clip or call duck_music.');
+  if (talkSecs > 8 && !clips.some((c) => c.type === 'captions')) issues.push('Spoken footage has no captions: call add_captions.');
+  for (const list of Object.values(byTrack)) {
+    const hard = list.filter((b, i) => i > 0 && list[i - 1].start + list[i - 1].duration === b.start && list[i - 1].src !== b.src && !b.transitionIn);
+    if (hard.length >= 2) issues.push(`${hard.length} hard cuts between different takes/shots show the change (${hard.slice(0, 6).map((b) => `${sec(b.start)}s`).join(', ')}${hard.length > 6 ? '…' : ''}): run smooth_cuts or set transitionIn on those clips.`);
+  }
   return issues;
 }

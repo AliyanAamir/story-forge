@@ -1,10 +1,14 @@
 // Pure timeline operations. The UI and the agents' editing tools both go through these,
 // so every edit (human or agent) obeys the same rules. All ops return a new project.
 
-export const VISUAL = ['scene', 'video', 'image', 'text'];
+export const VISUAL = ['scene', 'video', 'image', 'text', 'captions'];
 export const AUDIO = ['audio'];
 const trackKindFor = (type) => (AUDIO.includes(type) ? 'audio' : 'video');
-const EDITABLE = ['start', 'duration', 'track', 'trimBefore', 'volume', 'opacity', 'scale', 'x', 'y', 'fadeIn', 'fadeOut', 'text', 'fontSize', 'color', 'fontWeight', 'background', 'align', 'muted', 'name', 'brief', 'speed', 'transition', 'fit'];
+const EDITABLE = ['start', 'duration', 'track', 'trimBefore', 'volume', 'opacity', 'scale', 'x', 'y', 'fadeIn', 'fadeOut', 'text', 'fontSize', 'color', 'fontWeight', 'background', 'align', 'muted', 'name', 'brief', 'speed', 'transition', 'fit', 'transitionIn', 'motion', 'motionAmount', 'volumeKeys', 'duck', 'role', 'words', 'captionStyle', 'highlight', 'captionY', 'captionColor', 'captionAccent', 'captionBg', 'captionStroke', 'captionScale', 'src', 'font', 'captionFont', 'alpha', 'matteOf'];
+
+export const TRANSITIONS = ['crossfade', 'whip', 'whip-up', 'zoom', 'flash', 'blur', 'glitch', 'push', 'light-leak', 'dip'];
+export const MOTIONS = ['none', 'push-in', 'pull-out', 'drift-left', 'drift-right', 'handheld', 'punch'];
+export const GRADES = ['none', 'clean', 'warm', 'cool', 'teal-orange', 'moody', 'mono', 'vivid'];
 
 let seq = 0;
 export const uid = (p) => `${p}${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -38,7 +42,19 @@ const getTrack = (p, id) => p.tracks.find((t) => t.id === id) ?? fail(`No track 
 const overlaps = (p, clip) =>
   p.clips.some((c) => c.id !== clip.id && c.track === clip.track && clip.start < end(c) && c.start < end(clip));
 
+function checkFx(clip) {
+  const t = clip.transitionIn;
+  if (t != null) {
+    if (typeof t !== 'object' || !TRANSITIONS.includes(t.type)) fail(`transitionIn.type must be one of ${TRANSITIONS.join(', ')}`);
+    if (!Number.isInteger(t.frames) || t.frames < 2 || t.frames > 60) fail('transitionIn.frames must be a whole number 2-60');
+  }
+  if (clip.motion != null && !MOTIONS.includes(clip.motion)) fail(`motion must be one of ${MOTIONS.join(', ')}`);
+  if (clip.volumeKeys != null && !(Array.isArray(clip.volumeKeys) && clip.volumeKeys.every((k) => Array.isArray(k) && k.length === 2 && k.every(Number.isFinite)))) fail('volumeKeys must be [[frame, gain], ...]');
+  if (clip.type === 'captions' && !(Array.isArray(clip.words) && clip.words.every((w) => typeof w.text === 'string' && Number.isFinite(w.start) && Number.isFinite(w.end)))) fail('captions need words: [{text, start, end}] in frames from the clip start');
+}
+
 function check(p, clip) {
+  checkFx(clip);
   if (!Number.isInteger(clip.start) || clip.start < 0) fail(`Clip start must be a whole frame >= 0`);
   if (!Number.isInteger(clip.duration) || clip.duration < 1) fail(`Clip duration must be a whole frame >= 1`);
   const t = getTrack(p, clip.track);
@@ -46,6 +62,34 @@ function check(p, clip) {
   if (clip.sourceDuration && (clip.trimBefore ?? 0) + clip.duration * (clip.speed ?? 1) > clip.sourceDuration + 1)
     fail(`Clip ${clip.name ?? clip.id} is longer than its source media`);
   if (overlaps(p, clip)) fail(`Clip would overlap another clip on ${t.name}`);
+}
+
+// frame size: even pixels, 144-4096 each side
+export function setCanvas(p, {width, height, fps} = {}) {
+  const px = (v, was) => (v === undefined ? was : Math.round(Math.min(4096, Math.max(144, Number(v))) / 2) * 2);
+  if ([width, height].some((v) => v !== undefined && !Number.isFinite(Number(v)))) throw new Error('width and height must be numbers');
+  return {...p, width: px(width, p.width), height: px(height, p.height), ...(fps && {fps: Math.round(Math.min(120, Math.max(1, fps)))})};
+}
+
+// The finish applied over the whole picture: colour grade on footage, film grain, vignette.
+export function setLook(p, look = {}) {
+  const n = {...(p.look ?? {}), ...look};
+  if (n.grade && !GRADES.includes(n.grade)) fail(`grade must be one of ${GRADES.join(', ')}`);
+  for (const k of ['grain', 'vignette', 'contrast', 'saturation']) if (n[k] !== undefined) n[k] = Math.max(0, Math.min(k === 'contrast' || k === 'saturation' ? 2 : 1, Number(n[k]) || 0));
+  return {...p, look: n};
+}
+
+// Brand theme every motion graphic and caption reads (kit: useTheme()).
+export function setTheme(p, theme = {}) {
+  const hex = /^#[0-9a-fA-F]{6}$/;
+  const n = {...(p.theme ?? {}), ...theme};
+  for (const k of ['accent', 'accent2', 'bg', 'surface', 'text', 'muted']) if (n[k] !== undefined && !hex.test(n[k])) fail(`theme.${k} must be a #rrggbb colour`);
+  return {...p, theme: n};
+}
+
+// A clip's incoming transition is centred on the cut with the clip right before it on the same track.
+export function transitionPartner(p, c) {
+  return c.transitionIn ? p.clips.find((x) => x.track === c.track && x.id !== c.id && x.start + x.duration === c.start) ?? null : null;
 }
 
 export function addTrack(p, kind, {top = true} = {}) {
@@ -80,6 +124,17 @@ export function addClip(p, input) {
   check(n, placed);
   n.clips.push(placed);
   return {project: n, clip: placed};
+}
+
+// Split audio: the video clip's sound becomes its own audio clip (same source, timing, trim and speed) and the video is muted.
+export function detachAudio(p, id) {
+  const c = p.clips.find((x) => x.id === id);
+  if (!c) fail(`No clip ${id}`);
+  if (c.type !== 'video' || !c.src) fail('Only video clips have audio to split off');
+  if ((c.volume ?? 1) === 0) fail('This clip is already muted; its audio was split off or turned down');
+  const audio = {type: 'audio', src: c.src, name: `${c.name ?? c.src.split('/').pop()} · audio`, start: c.start, duration: c.duration, trimBefore: c.trimBefore ?? 0, sourceDuration: c.sourceDuration, speed: c.speed, volume: c.volume ?? 1, ...(c.volumeKeys && {volumeKeys: c.volumeKeys}), ...(c.fadeIn && {fadeIn: c.fadeIn}), ...(c.fadeOut && {fadeOut: c.fadeOut})};
+  const added = addClip(p, audio);
+  return {project: updateClip(added.project, id, {volume: 0}), clip: added.clip};
 }
 
 export function updateClip(p, id, patch) {
@@ -176,10 +231,157 @@ export const describe = (p) =>
   JSON.stringify({
     fps: p.fps,
     size: `${p.width}x${p.height}`,
+    ...(p.look && {look: p.look}),
+    ...(p.theme && {theme: p.theme}),
     durationInFrames: projectDuration(p),
     tracks: p.tracks.map((t) => ({id: t.id, kind: t.kind, name: t.name, ...(t.muted && {muted: true}), ...(t.hidden && {hidden: true})})),
     clips: [...p.clips]
       .sort((a, b) => a.start - b.start)
-      .map(({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, name, brief, fit, speed}) =>
-        Object.fromEntries(Object.entries({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, name, brief, fit, speed}).filter(([, v]) => v !== undefined))),
+      .map(({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale, name, brief, fit, speed, transitionIn, motion, role, duck, words, captionStyle}) =>
+        Object.fromEntries(Object.entries({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale: scale === 1 ? undefined : scale, name, brief, fit, speed, transitionIn, motion, role, duck, captionStyle, words: words ? `${words.length} words` : undefined}).filter(([, v]) => v !== undefined))),
   });
+
+// ---- cutting tools: chunking, multi-split, range removal, gaps, holds ----
+
+// Split one clip at several timeline frames (outside points are ignored). One result, ids left to right.
+export function splitAtFrames(p, id, frames) {
+  const c = getClip(p, id);
+  const cuts = [...new Set(frames.map(Math.round))].filter((f) => f > c.start && f < end(c)).sort((a, b) => a - b);
+  if (!cuts.length) fail('No split points fall inside the clip');
+  let n = p;
+  let cur = id;
+  const ids = [];
+  for (const f of cuts) {
+    const r = splitClip(n, cur, f);
+    n = r.project;
+    ids.push(r.ids[0]);
+    cur = r.ids[1];
+  }
+  ids.push(cur);
+  return {project: n, ids};
+}
+
+// Video chunking: pieces of `every` frames (the last one keeps the remainder).
+export function splitEvery(p, id, every) {
+  const c = getClip(p, id);
+  const step = Math.round(every);
+  if (!(step >= 1)) fail('Chunk length must be at least one frame');
+  if (step >= c.duration) fail('Chunk length is as long as the clip');
+  const frames = [];
+  for (let f = c.start + step; f < end(c); f += step) frames.push(f);
+  return splitAtFrames(p, id, frames);
+}
+
+// N equal parts.
+export function splitInto(p, id, parts) {
+  const c = getClip(p, id);
+  const k = Math.round(parts);
+  if (!(k >= 2)) fail('Split into at least 2 parts');
+  if (k > c.duration) fail('More parts than frames');
+  return splitAtFrames(p, id, Array.from({length: k - 1}, (_, i) => c.start + Math.round(((i + 1) * c.duration) / k)));
+}
+
+// A detached audio clip made by detachAudio stays in step with its video: same source, start and trim.
+const partners = (p, c) => p.clips.filter((x) => x.id !== c.id && x.src && x.src === c.src && x.start === c.start && x.duration === c.duration && (x.trimBefore ?? 0) === (c.trimBefore ?? 0));
+
+// Cut timeline ranges [from, to) out of a clip (and its detached audio), closing each hole: everything that
+// starts after a removed range, on every track, moves left by its length. Clips spanning the cut are left alone.
+export function removeRanges(p, id, ranges) {
+  const c = getClip(p, id);
+  const rs = ranges.map(([a, b]) => [Math.max(c.start, Math.round(a)), Math.min(end(c), Math.round(b))]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+  const merged = [];
+  for (const r of rs) merged.length && r[0] <= merged.at(-1)[1] ? (merged.at(-1)[1] = Math.max(merged.at(-1)[1], r[1])) : merged.push([...r]);
+  if (!merged.length) fail('Nothing to remove inside the clip');
+  let n = p;
+  const group = [c, ...partners(p, c)];
+  // right to left, so earlier frame numbers stay valid
+  for (const [a, b] of [...merged].reverse()) {
+    let removed = [];
+    for (const g of group) {
+      const cur = n.clips.find((x) => x.src === g.src && x.track === g.track && x.start <= a && end(x) >= b && (x.id === g.id || x.start >= g.start));
+      if (!cur) continue;
+      let r = {project: n, ids: [cur.id]};
+      const pts = [a, b].filter((f) => f > cur.start && f < end(cur));
+      if (pts.length) r = splitAtFrames(n, cur.id, pts);
+      n = r.project;
+      const mid = n.clips.find((x) => r.ids.includes(x.id) && x.start === a);
+      if (mid) removed.push(mid.id);
+    }
+    n = clone(n);
+    n.clips = n.clips.filter((x) => !removed.includes(x.id)).map((x) => (x.start >= b ? {...x, start: x.start - (b - a)} : x));
+    removed = [];
+  }
+  return {project: n, removed: merged.reduce((s, [a, b]) => s + b - a, 0), ranges: merged};
+}
+
+// Pull every clip on a track left so there are no empty frames between them (the first clip keeps its start).
+export function closeGaps(p, trackId) {
+  const n = clone(p);
+  const on = n.clips.filter((c) => c.track === trackId).sort((a, b) => a.start - b.start);
+  let at = on[0]?.start ?? 0;
+  for (const c of on) (c.start = at), (at += c.duration);
+  return n;
+}
+
+// Push everything on `track` that starts at or after `frame` right by `by` frames (makes room for a hold).
+export function shiftAfter(p, track, frame, by) {
+  const n = clone(p);
+  n.clips = n.clips.map((c) => (c.track === track && c.start >= frame ? {...c, start: c.start + by} : c));
+  return n;
+}
+
+// "Text behind the subject": the original clip stays as the background, a Behind track above it takes the text,
+// and a Subject track above that takes the cut-out (same timing and framing, linked by matteOf).
+// matte = {src, sourceDuration}; text = optional {text, start, duration, font, fontSize, color, align, y}.
+export function behindSubject(p, clipId, matte, text) {
+  let n = clone(p);
+  const c = n.clips.find((x) => x.id === clipId) ?? fail(`No clip ${clipId}`);
+  if (c.type !== 'video') fail('Text behind the subject needs a video clip');
+  // an earlier cut-out of this clip is replaced, and its earlier text too when new text is given
+  n.clips = n.clips.filter((x) => x.matteOf !== clipId && !(text?.text && x.behindOf === clipId));
+  const at = n.tracks.findIndex((t) => t.id === c.track);
+  const mk = (name) => ({id: uid('v'), kind: 'video', name});
+  let behind = n.tracks.find((t, i) => i < at && t.name === 'Behind' && (!text?.text || !n.clips.some((x) => x.track === t.id && x.start < c.start + c.duration && c.start < x.start + x.duration)));
+  let subject = n.tracks.find((t, i) => i < at && t.name === 'Subject' && !n.clips.some((x) => x.track === t.id && x.start < c.start + c.duration && c.start < x.start + x.duration));
+  // tracks list the top layer first: [Subject, Behind, original]
+  if (!behind) (behind = mk('Behind')), n.tracks.splice(at, 0, behind);
+  const bi = n.tracks.findIndex((t) => t.id === behind.id);
+  if (!subject || n.tracks.findIndex((t) => t.id === subject.id) > bi) (subject = mk('Subject')), n.tracks.splice(bi, 0, subject);
+  const cut = {id: uid('c'), type: 'video', name: `${c.name ?? 'Clip'} · subject`, track: subject.id, src: matte.src, start: c.start, duration: c.duration, trimBefore: 0,
+    sourceDuration: matte.sourceDuration, volume: 0, alpha: true, matteOf: clipId, matteKey: matteKeyOf(c),
+    opacity: c.opacity ?? 1, scale: c.scale ?? 1, x: c.x ?? 0, y: c.y ?? 0, ...(c.fit && {fit: c.fit}), ...(c.motion && {motion: c.motion, motionAmount: c.motionAmount})};
+  check(n, cut);
+  n.clips.push(cut);
+  let textClip = null;
+  if (text?.text) {
+    const fs = text.fontSize ?? Math.round(n.width * 0.26);
+    // by default the words sit just above the head with their lower third tucked behind it (needs the matte's head line)
+    const auto = matte.top != null && text.y === undefined && (text.align ?? 'top') === 'top' ? Math.max(0, Math.round(matte.top * n.height - 0.62 * fs - 0.06 * n.height)) : 0;
+    textClip = {id: uid('c'), type: 'text', name: 'Behind text', behindOf: clipId, track: behind.id, start: text.start ?? c.start, duration: text.duration ?? c.duration, text: text.text,
+      fontSize: fs, fontWeight: 900, color: text.color ?? '#ffffff', align: text.align ?? 'top', font: text.font ?? 'Anton', opacity: 1, scale: 1, x: 0, y: text.y ?? auto};
+    check(n, textClip);
+    n.clips.push(textClip);
+  }
+  return {project: n, subject: cut, text: textClip};
+}
+export const matteKeyOf = (c) => `${c.src}|${c.trimBefore ?? 0}|${c.duration}|${c.speed ?? 1}`;
+
+// After any edit: a cut-out follows its original clip (position, framing); if the original's cut changed or it
+// was deleted, the cut-out no longer matches and is removed.
+export function syncMattes(p) {
+  if (!p.clips.some((c) => c.matteOf)) return p;
+  let changed = false;
+  const clips = [];
+  for (const m of p.clips) {
+    if (!m.matteOf) { clips.push(m); continue; }
+    const o = p.clips.find((x) => x.id === m.matteOf);
+    if (!o || matteKeyOf(o) !== m.matteKey) { changed = true; continue; }
+    const follow = {start: o.start, x: o.x ?? 0, y: o.y ?? 0, scale: o.scale ?? 1, opacity: o.opacity ?? 1, fit: o.fit, motion: o.motion, motionAmount: o.motionAmount};
+    if (Object.entries(follow).some(([k, v]) => m[k] !== v)) (changed = true), clips.push({...m, ...follow});
+    else clips.push(m);
+  }
+  if (!changed) return p;
+  const next = {...p, clips};
+  // a move that now collides on the Subject track drops the cut-out instead of overlapping
+  return {...next, clips: next.clips.filter((c) => !c.matteOf || !next.clips.some((x) => x !== c && x.track === c.track && x.start < c.start + c.duration && c.start < x.start + x.duration))};
+}

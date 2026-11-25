@@ -44,7 +44,7 @@ export function removeBackdrop(px, w, h, {tol = 42} = {}) {
   const med = [0, 1, 2].map((k) => border.map((i) => px[i + k]).sort((a, b) => a - b)[border.length >> 1]);
   const dist = (i) => Math.hypot(px[i] - med[0], px[i + 1] - med[1], px[i + 2] - med[2]);
   const plain = border.filter((i) => dist(i) < tol).length / border.length;
-  if (plain < 0.8) return {ok: false, reason: 'The photo has a busy background, so it cannot be lifted out automatically. Use it as a full-frame image inside a designed scene, or supply a PNG with transparency.'};
+  if (plain < 0.8) return {ok: false, reason: 'The photo has a busy background, so it cannot be lifted out automatically. Use cut_out_subject instead: it cuts subjects out of busy backgrounds.'};
   const out = Buffer.from(px);
   const bg = new Uint8Array(w * h);
   const stack = [];

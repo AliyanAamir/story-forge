@@ -86,3 +86,74 @@ test('action log keeps every step, newest first, filterable', () => {
   assert.equal(listActions({kind: 'edit'}).length, 1);
   assert.deepEqual(actionFacets().projects, ['promo', 'reel']);
 });
+
+const {scriptLines, phrasesOf, matchScript, SPEECH_MODEL} = await import('../core/transcribe.mjs');
+
+// a fake transcript in the cache, keyed to the media file the way transcribe() writes it
+const fakeClip = (dir, src, said) => {
+  const file = path.join(dir, 'public', src);
+  fs.mkdirSync(path.dirname(file), {recursive: true});
+  fs.writeFileSync(file, src);
+  const st = fs.statSync(file);
+  let t = 0.5;
+  const words = said.split(' ').map((w) => {
+    if (w === '|') return (t += 0.8), null;
+    const x = {word: w, start: +t.toFixed(2), end: +(t + 0.3).toFixed(2)};
+    t += 0.35;
+    return x;
+  }).filter(Boolean);
+  fs.mkdirSync(path.join(dir, '.cache', 'transcripts'), {recursive: true});
+  fs.writeFileSync(path.join(dir, '.cache', 'transcripts', `${path.basename(src)}.json`), JSON.stringify({key: `${SPEECH_MODEL}:v4:${st.size}:${Math.round(st.mtimeMs)}`, words}));
+  return {src, type: 'video', hasAudio: true, duration: t + 1};
+};
+
+test('scriptLines splits a script into sentences in order', () => {
+  assert.deepEqual(scriptLines('Sounds expensive, right?\nBut here\'s what most founders don\'t realize. So how do you decide?'), ['Sounds expensive, right?', 'But here\'s what most founders don\'t realize.', 'So how do you decide?']);
+});
+
+test('phrasesOf groups words until a pause', () => {
+  const p = phrasesOf([{word: 'So', start: 0, end: 0.2}, {word: 'how?', start: 0.25, end: 0.5}, {word: 'Start', start: 1.2, end: 1.5}]);
+  assert.deepEqual(p.map((x) => x.text), ['So how?', 'Start']);
+});
+
+test('matchScript picks the clean take, cuts in the pauses and flags off-script clips', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-stt-'));
+  const media = [
+    fakeClip(dir, 'media/a.mp4', 'Sounds expensive, right?'),
+    fakeClip(dir, 'media/b.mp4', 'And those issues can often be rebuilt | and those issues can often be fixed without rebuilding everything.'),
+    fakeClip(dir, 'media/c.mp4', 'When a net force acts on a body'),
+  ];
+  const r = await matchScript(dir, media, 'Sounds expensive, right?\nAnd those issues can often be fixed without rebuilding everything.');
+  assert.equal(r.lines[0].takes[0].src, 'media/a.mp4');
+  assert.equal(r.lines[0].takes[0].score, 1);
+  const best = r.lines[1].takes[0];
+  assert.equal(best.said, 'and those issues can often be fixed without rebuilding everything.');
+  assert.equal(best.score, 1);
+  assert.ok(best.from > 2.5, 'starts after the flubbed first attempt');
+  assert.deepEqual(r.offScript.map((x) => x.src), ['media/c.mp4']);
+});
+
+test('review flags a cut inside a word when the clip has a transcript', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-cut-'));
+  const m = fakeClip(dir, 'media/a.mp4', 'Sounds expensive, right?');
+  // "expensive," runs 0.85-1.15s; start the clip at 1.0s
+  const p = project([{id: 'a', track: 'v1', type: 'video', src: 'media/a.mp4', start: 0, duration: 30, trimBefore: 30, fit: 'cover'}], [{...m, width: 1080, height: 1920}]);
+  assert.match(review(dir, p).join('\n'), /starts inside the word "expensive,"/);
+});
+
+test('speechRegions finds the spoken stretches between pauses', async () => {
+  const {speechRegions} = await import('../core/transcribe.mjs');
+  const a = new Float32Array(16000 * 4);
+  for (const [s, e] of [[0.5, 1.2], [1.4, 1.8], [3.0, 3.5]]) for (let i = s * 16000; i < e * 16000; i++) a[i] = 0.3 * Math.sin(i / 5);
+  const r = speechRegions(a).map(([x, y]) => [+x.toFixed(1), +y.toFixed(1)]);
+  assert.equal(r.length, 2, 'the 0.2s gap is bridged, the 1.2s pause splits');
+  assert.ok(r[0][0] <= 0.5 && r[0][1] >= 1.8 && r[1][0] <= 3.0 && r[1][1] >= 3.5);
+});
+
+test('setCanvas turns a landscape project into a vertical reel', async () => {
+  const T = await import('../core/timeline.mjs');
+  const p = T.setCanvas(T.emptyProject(), {width: 1080, height: 1920});
+  assert.equal(`${p.width}x${p.height}`, '1080x1920');
+  assert.equal(T.setCanvas(p, {width: 1081}).width, 1082, 'kept even for the encoder');
+  assert.throws(() => T.setCanvas(p, {width: 'wide'}));
+});

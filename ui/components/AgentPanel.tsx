@@ -1,15 +1,19 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {memo, useEffect, useRef, useState} from 'react';
 import {Icon} from './Icon';
 import {Avatar} from './Avatar';
-import {Agent, agentColor, call, on, Clip, Direction, LibraryItem, linksIn, modelLabel, Plan, platformOf, Project, projectDuration, Role, ROLE_NAME, saveSettings, Settings} from '../api';
+import {AgentView, QuestionBox} from './AgentView';
+import {useInfinite} from './Virtual';
+import {ContextMenu, MenuItem, MenuState} from './ContextMenu';
+import {completeLocal, remember, SuggestCtx} from '../suggest';
+import {Agent, AGENT_CAPS, agentColor, call, currentRun, on, Clip, Direction, LibraryItem, linksIn, modelLabel, Plan, platformOf, Project, projectDuration, Role, ROLE_NAME, saveSettings, Settings} from '../api';
 
 type Props = {
-  agents: Agent[]; project: Project; selection: Clip[]; directions: Direction[]; setDirections: (d: Direction[]) => void; frame: number;
+  agents: Agent[]; project: Project; selection: Clip[]; directions: Direction[]; setDirections: (d: Direction[]) => void; getFrame: () => number;
   run: <T>(p: Promise<T>) => Promise<T | undefined>; toast: (t: string, k?: 'error' | 'info') => void; onFinished: () => void;
-  focus: number; onCollapse: () => void; autoBrief?: {text: string; n: number} | null; previewUrl: string;
+  focus: number; onCollapse: () => void; view: 'sidebar' | 'full'; onView: (v: 'sidebar' | 'full') => void; autoBrief?: {text: string; n: number} | null; previewUrl: string;
 };
 
-const ROLE_LABEL: Record<Agent['role'], string> = {orchestrator: 'Runs the whole team', director: 'Plans the shots', builder: 'Builds a scene', reviewer: 'Audits the result', editor: 'Edits the timeline', scout: 'Studies a reference video', specialist: 'Specialist'};
+const ROLE_LABEL: Record<Agent['role'], string> = {orchestrator: 'Divides the work', director: 'In charge of the reel', builder: 'Builds a scene', reviewer: 'Audits the result', editor: 'Edits the timeline', scout: 'Breaks down a reference', specialist: 'Specialist', music: 'Researches the soundtrack', soundtrack: 'Finds and lays in the track'};
 
 // Built-in @mentions; user-made agents are listed after these.
 const BUILTIN = [
@@ -21,12 +25,29 @@ const BUILTIN = [
 type Mention = {name: string; desc: string; model: string; custom: boolean};
 type Pickable = {kind: 'style'; item: LibraryItem} | {kind: 'link'; url: string; platform: string} | {kind: 'asset'; src: string; type: string};
 
-export function AgentPanel({agents, project, selection, directions, setDirections, frame, run, toast, onFinished, focus, onCollapse, autoBrief, previewUrl}: Props) {
+export const AgentPanel = memo(function AgentPanel({agents, project, selection, directions, setDirections, getFrame, run, toast, onFinished, focus, onCollapse, view, onView, autoBrief, previewUrl}: Props) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [mode, setMode] = useState<'orchestrate' | 'generate' | 'edit'>('generate');
   const [text, setText] = useState('');
   const [plan, setPlan] = useState<Plan | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  // every run the panel started and is still waiting on; the backend queue runs them in order
+  const [inflight, setInflight] = useState<{id: number; label: string}[]>([]);
+  const seq = useRef(0);
+  const busy = inflight.length ? `${inflight[0].label}${inflight.length > 1 ? ` · ${inflight.length - 1} queued` : ''}` : null;
+  const track = async <T,>(label: string, p: Promise<T>): Promise<T> => {
+    const id = ++seq.current;
+    setInflight((l) => [...l, {id, label}]);
+    try {
+      return await p;
+    } finally {
+      setInflight((l) => l.filter((x) => x.id !== id));
+    }
+  };
+  const [viewing, setViewing] = useState<string | null>(null);
+  const viewed = agents.find((a) => a.id === viewing);
+  // full window: the agent whose details are open as a modal over the two panes
+  const [details, setDetails] = useState<string | null>(null);
+  const detailed = agents.find((a) => a.id === details);
   const [placeAt, setPlaceAt] = useState<'end' | 'playhead'>('end');
   const running = agents.some((a) => a.status === 'running');
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -89,6 +110,40 @@ export function AgentPanel({agents, project, selection, directions, setDirection
         : <React.Fragment key={i}>{part}</React.Fragment>,
   );
 
+  // ---- inline suggestions: grey text after the caret, Tab to accept (like an IDE) ----
+  const [ghost, setGhost] = useState('');
+  const suggestCtx: SuggestCtx = {
+    mode,
+    media: project.media,
+    clips: project.clips.length,
+    hasMusic: project.clips.some((c) => c.role === 'music'),
+    hasCaptions: project.clips.some((c) => c.type === 'captions'),
+    styles: library.filter((i) => i.source === 'reference').map((i) => i.title).slice(0, 3),
+    agents: mentions.map((m) => m.name),
+    selection: selection.length,
+  };
+  const atEnd = caret >= text.length;
+  useEffect(() => {
+    setGhost('');
+    if (!atEnd || frag !== undefined || text.trim().length < 3) return;
+    const local = completeLocal(text, suggestCtx);
+    if (local) return setGhost(local);
+    // nothing local: ask a fast model once the user pauses
+    let live = true;
+    const t = setTimeout(() => {
+      const context = `Media in the bin: ${project.media.slice(0, 8).map((m) => m.src.split('/').pop()).join(', ') || 'none'}. Timeline clips: ${project.clips.length}. Saved styles: ${suggestCtx.styles.join(', ') || 'none'}. Agents: ${suggestCtx.agents.map((a) => '@' + a).join(' ')}.`;
+      call<string>('suggest:complete', {text, mode, context}).then((g) => live && g && setGhost(g), () => {});
+    }, 900);
+    return () => ((live = false), clearTimeout(t));
+  }, [text, caret, mode, frag]);
+  const acceptGhost = (word = false) => {
+    const add = word ? ghost.match(/^\s*\S+/)?.[0] ?? ghost : ghost;
+    const next = text + add;
+    setText(next);
+    setGhost(word ? ghost.slice(add.length) : '');
+    requestAnimationFrame(() => (input.current?.focus(), input.current?.setSelectionRange(next.length, next.length), setCaret(next.length)));
+  };
+
   // a style becomes an attached direction; a saved link is dropped into the text as a link chip
   const attach = (x: Pickable) => {
     const before = text.slice(0, caret).replace(/@[\w.-]*$/, x.kind === 'link' ? `${x.url} ` : x.kind === 'asset' ? `@${assetName(x.src)} ` : '');
@@ -115,10 +170,8 @@ export function AgentPanel({agents, project, selection, directions, setDirection
   };
 
   // Scout: study a link or a picked file, save the direction to the Library and attach it to this prompt
-  const inspire = async (opts: {url?: string; pick?: boolean}, note?: string) => {
-    setBusy('Scout is studying the reference…');
-    const ref = await run(call<LibraryItem | null>('agent:inspire', {...opts, note}));
-    setBusy(null);
+  const inspire = async (opts: {url?: string; pick?: boolean; src?: string}, note?: string) => {
+    const ref = await track('Scout is studying the reference…', run(call<LibraryItem | null>('agent:inspire', {...opts, note})));
     if (!ref) return;
     setDirections([...directions.filter((d) => d.title !== ref.title), {title: ref.title, prompt: ref.prompt ?? ''}]);
     toast(`Saved "${ref.title}" to your Library and attached it to this prompt`, 'info');
@@ -152,6 +205,22 @@ export function AgentPanel({agents, project, selection, directions, setDirection
     return () => window.removeEventListener('vs-mention', onMention);
   }, []);
 
+  // "Ask an agent" on media in the bin: tag the files in the prompt
+  useEffect(() => {
+    const onTag = (e: Event) => {
+      const srcs = (e as CustomEvent<string[]>).detail;
+      setMode((m) => (m === 'generate' ? 'edit' : m));
+      setText((t) => {
+        const tags = srcs.map((s) => `@${assetName(s)}`).filter((tag) => !t.includes(tag)).join(' ');
+        const next = `${t.trimEnd()}${t.trim() && tags ? ' ' : ''}${tags} `;
+        requestAnimationFrame(() => (input.current?.focus(), input.current?.setSelectionRange(next.length, next.length), setCaret(next.length)));
+        return next;
+      });
+    };
+    window.addEventListener('vs-tag-assets', onTag);
+    return () => window.removeEventListener('vs-tag-assets', onTag);
+  }, []);
+
   // "Ask an agent" from a clip's context menu lands here
   useEffect(() => {
     if (!focus) return;
@@ -162,39 +231,38 @@ export function AgentPanel({agents, project, selection, directions, setDirection
   const submit = async (override?: string) => {
     const raw = (override ?? text).trim();
     if (!raw) return;
+    remember(raw);
+    setGhost('');
     const who = override === undefined ? target : undefined;
     const brief = who ? raw.replace(new RegExp(`(^|\\s)@${who.name}(?=\\s|$)`, 'i'), ' ').trim() : raw;
     if (who?.name === 'orchestrator' || (override === undefined && !who && mode === 'orchestrate')) {
-      setBusy('Orchestrator is running the team…');
       setText('');
-      await run(call('agent:orchestrate', {goal: brief, directions, assets: taggedAssets}));
-      setBusy(null);
+      await track('Orchestrator is running the team…', run(call('agent:orchestrate', {goal: brief, directions, assets: taggedAssets})));
       toast('The Orchestrator finished. Every step is saved to history.', 'info');
       return onFinished();
     }
     if (who?.name === 'scout') {
       const url = linksIn(brief)[0];
-      if (!url) return toast('Paste a reel or video link for @scout, or use the attach button', 'info');
+      // Scout studies a link, or videos tagged from the media bin (@clip.mp4), one breakdown each
+      const videos = taggedAssets.filter((s) => media.find((m) => m.src === s)?.type === 'video');
+      if (!url && !videos.length) return toast('Give @scout a reel link, or tag a video from your media (@name.mp4) or attach one with +', 'info');
       setText('');
-      return inspire({url}, brief.replace(url, '').trim() || undefined);
+      const note = videos.reduce((t, s) => t.replace(`@${assetName(s)}`, ''), url ? brief.replace(url, '') : brief).trim() || undefined;
+      if (url) await inspire({url}, note);
+      for (const src of videos) await inspire({src}, note);
+      return;
     }
     if (who?.custom || who?.name === 'editor') {
-      setBusy(`${who.custom ? who.name : 'Editor'} is working…`);
       setText('');
-      await run(call('agent:edit', {instruction: brief, selection: selection.map((c) => c.id), directions, assets: taggedAssets, agent: who.custom ? who.name : undefined}));
-      setBusy(null);
+      await track(`${who.custom ? who.name : 'Editor'} is working…`, run(call('agent:edit', {instruction: brief, selection: selection.map((c) => c.id), directions, assets: taggedAssets, agent: who.custom ? who.name : undefined})));
       return onFinished();
     }
     if (override !== undefined || who?.name === 'director' || mode === 'generate') {
-      setBusy('Director is planning…');
-      const p = await run(call<Plan>('agent:plan', {brief, directions, assets: taggedAssets}));
-      setBusy(null);
+      const p = await track('Director is planning…', run(call<Plan>('agent:plan', {brief, directions, assets: taggedAssets})));
       if (p) setPlan(p);
     } else {
-      setBusy('Editor is working…');
       setText('');
-      await run(call('agent:edit', {instruction: brief, selection: selection.map((c) => c.id), directions, assets: taggedAssets}));
-      setBusy(null);
+      await track('Editor is working…', run(call('agent:edit', {instruction: brief, selection: selection.map((c) => c.id), directions, assets: taggedAssets})));
       onFinished();
     }
   };
@@ -204,225 +272,478 @@ export function AgentPanel({agents, project, selection, directions, setDirection
     const p = plan;
     setPlan(null);
     setText('');
-    setBusy(`Building ${p.shots.length} scenes…`);
-    await run(call('agent:build', {plan: p, at: placeAt === 'playhead' ? frame : undefined}));
-    setBusy(null);
+    await track(`Building ${p.shots.length} scenes…`, run(call('agent:build', {plan: p, at: placeAt === 'playhead' ? getFrame() : undefined})));
     toast(`"${p.title}" is built and saved to history`, 'info');
     onFinished();
   };
 
   const patchShot = (i: number, patch: Partial<Plan['shots'][number]>) => setPlan((p) => p && {...p, shots: p.shots.map((s, j) => (j === i ? {...s, ...patch} : s))});
 
-  return (
-    <div className="agent-panel">
-      <div className="panel-title">
-        <span>Agents</span>
+  const full = view === 'full';
+  // full window: the main pane follows the running agent until you pick one
+  const shown = full ? viewed ?? agents.find((a) => a.status === 'running') ?? agents[0] : viewed;
+  // Run again: the same job from the start. Continue: finish what a stopped run left. Both wait their turn in the queue.
+  const retry = (id: string) => async (mode: 'again' | 'continue' = 'again') => (await run(call('agent:retry', {id, mode})), onFinished());
+
+  const nRunning = agents.filter((a) => a.status === 'running').length;
+  const header = (
+    <div className="panel-title ap-header">
+      <span className="ap-h-title">Agents</span>
+      {agents.length > 0 && <span className="ap-h-count" title={`${nRunning} working, ${agents.length} in this project`}>{nRunning ? <><i />{nRunning} working</> : `${agents.length}`}</span>}
+      <span className="spacer" />
+      {running && <button className="icon danger" title="Stop all agents" onClick={() => call('agent:stop')}><Icon name="stop" size={14} /></button>}
+      {agents.some((a) => a.status !== 'running') && <button className="icon" title="Clear finished agents" onClick={() => (call('agents:clear'), setViewing(null))}><Icon name="trash" size={14} /></button>}
+      <button className="icon" title="Canvas: draw a pipeline of agents and tools (⌘K)" onClick={() => window.dispatchEvent(new Event('vs-canvas'))}><Icon name="diagram" size={14} /></button>
+      {full
+        ? <button className="icon" title="Back to the sidebar (Esc)" onClick={() => onView('sidebar')}><Icon name="minimize" size={14} /></button>
+        : <button className="icon" title="Full window: watch every agent work (⇧⌘A)" onClick={() => onView('full')}><Icon name="maximize" size={14} /></button>}
+      {!full && <button className="icon" title="Collapse" onClick={onCollapse}><Icon name="panelRight" size={14} /></button>}
+    </div>
+  );
+
+  const empty = (
+    <div className="feed-empty">
+      <div className="fe-cast">{(['orchestrator', 'director', 'editor', 'music', 'scout'] as Role[]).map((r, i) => <span key={r} style={{['--i' as any]: i}}><Avatar agent={{name: ROLE_NAME[r], role: r, color: agentColor(r), status: 'done'}} size={34} /></span>)}</div>
+      <b className="fe-title">What should we make?</b>
+      <span className="fe-sub">{mode === 'orchestrate' ? 'Describe the goal. The Orchestrator divides it into tasks and the Director runs the reel.' : mode === 'generate' ? 'Describe a video. The Director plans the shots, Builders make them.' : 'Ask for a change. The Editor works on the timeline live.'}</span>
+      <span className="fe-keys"><kbd>@</kbd> agents, assets, styles · <kbd>Tab</kbd> accept a suggestion · <kbd>⌘↵</kbd> send</span>
+    </div>
+  );
+
+  const planCard = plan && (
+    <div className="plan-card">
+      <div className="row"><input className="plan-title" value={plan.title} onChange={(e) => setPlan({...plan, title: e.target.value})} /></div>
+      <label className="muted small">Style (every Builder gets this)</label>
+      <textarea rows={4} value={plan.style} onChange={(e) => setPlan({...plan, style: e.target.value})} />
+      <label className="muted small">{plan.shots.length} shots · {(plan.shots.reduce((n, s) => n + s.durationInFrames, 0) / project.fps).toFixed(1)}s</label>
+      {plan.shots.map((s, i) => (
+        <div key={i} className="shot">
+          <div className="row">
+            <span className="shot-n">{i + 1}</span>
+            <input value={s.name} onChange={(e) => patchShot(i, {name: e.target.value.replace(/[^A-Za-z0-9]/g, '')})} />
+            <input type="number" className="secs" min={0.5} step={0.5} value={+(s.durationInFrames / project.fps).toFixed(2)} onChange={(e) => patchShot(i, {durationInFrames: Math.max(15, Math.round(Number(e.target.value) * project.fps))})} />
+            <span className="muted small">s</span>
+            <button className="icon" title="Remove shot" onClick={() => setPlan({...plan, shots: plan.shots.filter((_, j) => j !== i)})}><Icon name="x" size={14} /></button>
+          </div>
+          <textarea rows={3} value={s.brief} onChange={(e) => patchShot(i, {brief: e.target.value})} />
+        </div>
+      ))}
+      <div className="row">
+        <select value={placeAt} onChange={(e) => setPlaceAt(e.target.value as any)}>
+          <option value="end">Add after {(projectDuration(project) / project.fps).toFixed(1)}s (end)</option>
+          <option value="playhead">Add at playhead ({(getFrame() / project.fps).toFixed(1)}s)</option>
+        </select>
         <span className="spacer" />
-        {running && <button className="ghost danger small" onClick={() => call('agent:stop')}><Icon name="stop" size={13} /> Stop all</button>}
-        {agents.some((a) => a.status !== 'running') && <button className="ghost small" onClick={() => call('agents:clear')}>Clear</button>}
-        <button className="icon" title="Collapse" onClick={onCollapse}><Icon name="panelRight" size={14} /></button>
+        <button className="ghost" onClick={() => setPlan(null)}>Discard</button>
+        <button className="primary" disabled={!plan.shots.length} onClick={build}>Build {plan.shots.length} scenes</button>
       </div>
+    </div>
+  );
 
-      <div className="feed">
-        {!agents.length && !plan && (
-          <div className="feed-empty">
-            <p><b>Generate</b>: the Director plans a shot list, Builders make each scene in parallel, and the Reviewer checks the frames and sends fixes back.</p>
-            <p><b>Edit</b>: the Editor cuts, trims, moves and layers clips on the timeline, and can call Builders for new motion graphics.</p>
-            <p>Click an agent in the top bar to change its model or add your own rules. Type @ to call one.</p>
-          </div>
-        )}
+  // working agents first (asking, running, queued), then the rest newest first
+  const rank = (a: Agent) => (a.question ? 0 : a.status === 'running' ? 1 : a.queued ? 2 : 3);
+  const ordered = [...agents].sort((x, y) => rank(x) - rank(y) || y.startedAt - x.startedAt);
+  const feedPage = useInfinite(ordered, 40, full);
+  // right-click on an agent: everything you can do with it in one place
+  const [cardMenu, setCardMenu] = useState<MenuState>(null);
+  // a specialist the Orchestrator made, being kept as one of the user's own @agents
+  const [keeping, setKeeping] = useState<Agent | null>(null);
+  const agentMenu = (e: React.MouseEvent, a: Agent) => {
+    e.preventDefault();
+    const live = a.status === 'running';
+    const lastText = [...a.log].reverse().find((x) => x.type === 'text' && x.text)?.text;
+    const handle = a.role === 'editor' && a.name !== 'Editor' ? a.name : ['orchestrator', 'director', 'editor', 'scout'].includes(a.role) ? a.role : null;
+    const parent = agents.find((x) => x.id === a.parent);
+    const items: MenuItem[] = [
+      {label: a.question ? 'Answer its question…' : live ? 'Open and message…' : 'Open', onClick: () => setViewing(a.id)},
+      ...(!live && !a.queued ? [
+        {label: 'Continue where it stopped', disabled: !(a.status === 'error' && a.continuable), onClick: () => retry(a.id)('continue')} as MenuItem,
+        {label: 'Run again from the start', disabled: !a.retryable, onClick: () => retry(a.id)('again')} as MenuItem,
+      ] : []),
+      '-',
+      ...(handle ? [{label: `Ask @${handle} in chat`, onClick: () => window.dispatchEvent(new CustomEvent('vs-mention', {detail: handle}))} as MenuItem] : []),
+      {label: 'Copy its task', disabled: !a.purpose, onClick: () => a.purpose && navigator.clipboard.writeText(a.purpose).then(() => toast('Task copied', 'info'))},
+      {label: 'Copy its last message', disabled: !lastText, onClick: () => lastText && navigator.clipboard.writeText(lastText).then(() => toast('Message copied', 'info'))},
+      ...(a.role === 'specialist' ? [{label: settings?.customAgents.some((c) => c.name.toLowerCase() === handleOf(a.name)) ? `Update my @${handleOf(a.name)}…` : 'Save as my agent…', onClick: () => setKeeping(a)} as MenuItem] : []),
+      ...(parent ? [{label: `Open ${parent.name} (started it)`, onClick: () => setViewing(parent.id)} as MenuItem] : []),
+      '-',
+      ...(live ? [
+        {label: agents.some((x) => x.parent === a.id && x.status === 'running') ? `Stop ${a.name} and its helpers` : `Stop ${a.name}`, danger: true, onClick: () => run(call('agent:stop-one', a.id))} as MenuItem,
+        {label: 'Stop all agents', danger: true, onClick: () => call('agent:stop')} as MenuItem,
+      ] : [{label: 'Remove from list', danger: true, onClick: () => (run(call('agents:remove', a.id)), viewing === a.id && setViewing(null))} as MenuItem]),
+    ];
+    setCardMenu({x: e.clientX, y: e.clientY, items});
+  };
+  // sub-agents follow the agent that started them, oldest first, so a run reads top to bottom
+  const tree: {a: Agent; depth: number}[] = [];
+  {
+    const ids = new Set(feedPage.shown.map((a) => a.id));
+    const kids = new Map<string, Agent[]>();
+    for (const a of feedPage.shown) if (a.parent && ids.has(a.parent)) kids.set(a.parent, [...(kids.get(a.parent) ?? []), a]);
+    const walk = (a: Agent, depth: number) => {
+      tree.push({a, depth});
+      for (const k of (kids.get(a.id) ?? []).sort((x, y) => x.startedAt - y.startedAt)) walk(k, depth + 1);
+    };
+    for (const a of feedPage.shown) if (!a.parent || !ids.has(a.parent)) walk(a, 0);
+  }
+  const cards = tree.map(({a, depth}) => <AgentCard key={a.id} a={a} depth={depth} run={run} selected={full && shown?.id === a.id} onOpen={() => setViewing(a.id)} onRetry={retry(a.id)} onMenu={(e) => agentMenu(e, a)} />);
+  // the task box goes away once every task is done and the Orchestrator has finished, or when closed
+  const [closedBoard, setClosedBoard] = useState('');
+  const rawBoard = tasksOf(agents);
+  const boardKey = rawBoard ? rawBoard.tasks.map((t) => t.owner + t.title).join('|') : '';
+  const board = rawBoard && boardKey !== closedBoard && (rawBoard.live || rawBoard.tasks.some((t) => t.state !== 'done')) ? rawBoard : null;
 
-        {plan && (
-          <div className="plan-card">
-            <div className="row"><input className="plan-title" value={plan.title} onChange={(e) => setPlan({...plan, title: e.target.value})} /></div>
-            <label className="muted small">Style (every Builder gets this)</label>
-            <textarea rows={4} value={plan.style} onChange={(e) => setPlan({...plan, style: e.target.value})} />
-            <label className="muted small">{plan.shots.length} shots · {(plan.shots.reduce((n, s) => n + s.durationInFrames, 0) / project.fps).toFixed(1)}s</label>
-            {plan.shots.map((s, i) => (
-              <div key={i} className="shot">
-                <div className="row">
-                  <span className="shot-n">{i + 1}</span>
-                  <input value={s.name} onChange={(e) => patchShot(i, {name: e.target.value.replace(/[^A-Za-z0-9]/g, '')})} />
-                  <input type="number" className="secs" min={0.5} step={0.5} value={+(s.durationInFrames / project.fps).toFixed(2)} onChange={(e) => patchShot(i, {durationInFrames: Math.max(15, Math.round(Number(e.target.value) * project.fps))})} />
-                  <span className="muted small">s</span>
-                  <button className="icon" title="Remove shot" onClick={() => setPlan({...plan, shots: plan.shots.filter((_, j) => j !== i)})}><Icon name="x" size={14} /></button>
-                </div>
-                <textarea rows={3} value={s.brief} onChange={(e) => patchShot(i, {brief: e.target.value})} />
+  const MODES = [{id: 'orchestrate', icon: 'layers', label: 'Orchestrate', tip: 'The Orchestrator divides the goal into tasks; the Director runs the reel'}, {id: 'generate', icon: 'sparkles', label: 'Generate', tip: 'The Director plans shots for you to approve, then Builders make them'}, {id: 'edit', icon: 'scissors', label: 'Edit', tip: 'The Editor changes the timeline live'}] as const;
+  const composer = (
+    <div className="composer">
+      {board && <TaskBoard board={board} onClose={() => setClosedBoard(boardKey)} />}
+      <div className="composer-box">
+      {(directions.length > 0 || selection.length > 0 || links.length > 0) && (
+        <div className="chips">
+          {selection.map((c) => <span key={c.id} className="chip clip-chip"><Icon name="clip" size={12} /> {c.name ?? c.scene ?? c.type}</span>)}
+          {directions.map((d) => (
+            <span key={d.title} className="chip ref-chip" title="Style reference, blended into the brief"><Icon name="layers" size={12} /> {d.title}<button onClick={() => setDirections(directions.filter((x) => x !== d))}><Icon name="x" size={11} /></button></span>
+          ))}
+          {links.map((u) => (
+            <span key={u} className="chip link-chip" title={u}>
+              <span className={`plat plat-${platformOf(u).toLowerCase()}`}>{platformOf(u)}</span>
+              <span className="link-path">{u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 34)}</span>
+              <button title="Study this video with Scout" disabled={!!busy} onClick={() => (setText(text.replace(u, '').trim()), inspire({url: u}))}><Icon name="sparkles" size={11} /> Inspire</button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="input-wrap">
+        {frag !== undefined && settings && (
+          <div className="mention-menu" role="listbox">
+            {options.map((m, i) => (
+              <div key={m.name} role="option" aria-selected={i === pick} className={`mention ${i === pick ? 'on' : ''}`} onMouseDown={(e) => (e.preventDefault(), complete(m.name))} onMouseEnter={() => setPick(i)}>
+                <b style={{color: agentColor(m.name)}}>@{m.name}</b><span className="ellipsis">{m.desc}</span><em>{modelLabel(m.model)}</em>
               </div>
             ))}
-            <div className="row">
-              <select value={placeAt} onChange={(e) => setPlaceAt(e.target.value as any)}>
-                <option value="end">Add after {(projectDuration(project) / project.fps).toFixed(1)}s (end)</option>
-                <option value="playhead">Add at playhead ({(frame / project.fps).toFixed(1)}s)</option>
-              </select>
-              <span className="spacer" />
-              <button className="ghost" onClick={() => setPlan(null)}>Discard</button>
-              <button className="primary" disabled={!plan.shots.length || running} onClick={build}>Build {plan.shots.length} scenes</button>
+            {extras.length > 0 && <div className="mention-sep">Assets, styles and references</div>}
+            {extras.map((x, j) => {
+              const i = options.length + j;
+              if (x.kind === 'asset') return (
+                <div key={x.src} className={`mention ${i === pick ? 'on' : ''}`} onMouseDown={(e) => (e.preventDefault(), attach(x))} onMouseEnter={() => setPick(i)}>
+                  {x.type === 'audio' ? <span className="asset-thumb"><Icon name="music" size={12} /></span> : <img loading="lazy" decoding="async" className="asset-thumb" src={x.type === 'image' ? `${previewUrl}${x.src}` : `${previewUrl}.cache/thumbs/${assetName(x.src)}.jpg`} alt="" />}
+                  <span className="ellipsis grow asset-name">@{assetName(x.src)}</span><em>Asset · {x.type}</em>
+                </div>
+              );
+              return x.kind === 'style' ? (
+                <div key={x.item.id} className={`mention ${i === pick ? 'on' : ''}`} onMouseDown={(e) => (e.preventDefault(), attach(x))} onMouseEnter={() => setPick(i)}>
+                  <span className="ref-ico"><Icon name="layers" size={13} /></span><span className="ellipsis grow">{x.item.title}</span><em>{x.item.source === 'reference' ? 'My style' : x.item.source === 'preset' ? 'Preset' : 'prompt-motion'}</em>
+                </div>
+              ) : (
+                <div key={x.url} className={`mention ${i === pick ? 'on' : ''}`} onMouseDown={(e) => (e.preventDefault(), attach(x))} onMouseEnter={() => setPick(i)}>
+                  <span className={`plat plat-${x.platform.toLowerCase()}`}>{x.platform}</span><span className="ellipsis grow">{x.url.replace(/^https?:\/\/(www\.)?/, '')}</span><em>Saved link</em>
+                </div>
+              );
+            })}
+            <div className={`mention create ${pick === menuSize - 1 ? 'on' : ''}`} onMouseDown={(e) => (e.preventDefault(), setCreating(frag ?? ''))} onMouseEnter={() => setPick(menuSize - 1)}>
+              <Icon name="plus" size={13} /> Create agent{frag ? ` @${frag}` : ''}…
             </div>
           </div>
         )}
-
-        {agents.map((a) => <AgentCard key={a.id} a={a} onRetry={async () => (await run(call('agent:retry', a.id)), onFinished())} />)}
+        <div className="hl" ref={hl} aria-hidden>{painted}{ghost && atEnd && <span className="ghost">{ghost}<kbd>Tab</kbd></span>}{'\n'}</div>
+        <textarea
+          className="hl-input"
+          onScroll={(e) => hl.current && (hl.current.scrollTop = e.currentTarget.scrollTop)}
+          ref={input}
+          rows={2}
+          value={text}
+          placeholder={mode === 'orchestrate' ? 'Describe the goal. The Orchestrator plans, builds and edits with the whole team until it is done. Type @ to tag assets or styles.' : mode === 'generate' ? 'Describe the video, or type @ to pick an agent. Paste a reel link and @scout turns it into a style.' : selection.length ? 'What should change in the selected clips? Type @ for agents.' : 'e.g. cut the first 2 seconds, add a title over the intro. Type @ for agents.'}
+          onChange={(e) => (setText(e.target.value), setCaret(e.target.selectionStart), setPick(0))}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onKeyDown={(e) => {
+            if (frag !== undefined) {
+              const n = menuSize;
+              if (e.key === 'ArrowDown') return (e.preventDefault(), setPick((pick + 1) % n));
+              if (e.key === 'ArrowUp') return (e.preventDefault(), setPick((pick - 1 + n) % n));
+              if (e.key === 'Enter' || e.key === 'Tab') return (e.preventDefault(), pick < options.length ? complete(options[pick].name) : pick < options.length + extras.length ? attach(extras[pick - options.length]) : setCreating(frag));
+              if (e.key === 'Escape') return (e.preventDefault(), setCaret(0));
+            }
+            if (ghost && atEnd) {
+              if (e.key === 'Tab' && !e.shiftKey) return (e.preventDefault(), acceptGhost());
+              if (e.key === 'ArrowRight' && (e.metaKey || e.altKey)) return (e.preventDefault(), acceptGhost(true));
+              if (e.key === 'Escape') return (e.preventDefault(), setGhost(''));
+            }
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
+          }}
+        />
       </div>
-
-      <div className="composer">
-        <div className="mode">
-          <button className={mode === 'orchestrate' ? 'on' : ''} onClick={() => setMode('orchestrate')} title="Write the goal; the Orchestrator runs the whole team, no approvals"><Icon name="layers" size={14} /> Orchestrate</button>
-          <button className={mode === 'generate' ? 'on' : ''} onClick={() => setMode('generate')}><Icon name="sparkles" size={14} /> Generate</button>
-          <button className={mode === 'edit' ? 'on' : ''} onClick={() => setMode('edit')}><Icon name="scissors" size={14} /> Edit</button>
+      <div className="cb-bar">
+        <div className="cb-modes" role="radiogroup" aria-label="Mode">
+          {MODES.map((m) => <button key={m.id} role="radio" aria-checked={mode === m.id} className={mode === m.id ? 'on' : ''} title={m.tip} onClick={() => setMode(m.id)}><Icon name={m.icon} size={13} />{mode === m.id && <span>{m.label}</span>}</button>)}
         </div>
-        {(directions.length > 0 || selection.length > 0 || links.length > 0) && (
-          <div className="chips">
-            {selection.map((c) => <span key={c.id} className="chip clip-chip"><Icon name="clip" size={12} /> {c.name ?? c.scene ?? c.type}</span>)}
-            {directions.map((d) => (
-              <span key={d.title} className="chip ref-chip" title="Style reference, blended into the brief"><Icon name="layers" size={12} /> {d.title}<button onClick={() => setDirections(directions.filter((x) => x !== d))}><Icon name="x" size={11} /></button></span>
-            ))}
-            {links.map((u) => (
-              <span key={u} className="chip link-chip" title={u}>
-                <span className={`plat plat-${platformOf(u).toLowerCase()}`}>{platformOf(u)}</span>
-                <span className="link-path">{u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 34)}</span>
-                <button title="Study this video with Scout" disabled={!!busy} onClick={() => (setText(text.replace(u, '').trim()), inspire({url: u}))}><Icon name="sparkles" size={11} /> Inspire</button>
-              </span>
-            ))}
-          </div>
-        )}
-        <div className="input-wrap">
-          {frag !== undefined && settings && (
-            <div className="mention-menu" role="listbox">
-              {options.map((m, i) => (
-                <div key={m.name} role="option" aria-selected={i === pick} className={`mention ${i === pick ? 'on' : ''}`} onMouseDown={(e) => (e.preventDefault(), complete(m.name))} onMouseEnter={() => setPick(i)}>
-                  <b style={{color: agentColor(m.name)}}>@{m.name}</b><span className="ellipsis">{m.desc}</span><em>{modelLabel(m.model)}</em>
-                </div>
-              ))}
-              {extras.length > 0 && <div className="mention-sep">Assets, styles and references</div>}
-              {extras.map((x, j) => {
-                const i = options.length + j;
-                if (x.kind === 'asset') return (
-                  <div key={x.src} className={`mention ${i === pick ? 'on' : ''}`} onMouseDown={(e) => (e.preventDefault(), attach(x))} onMouseEnter={() => setPick(i)}>
-                    {x.type === 'audio' ? <span className="asset-thumb"><Icon name="music" size={12} /></span> : <img className="asset-thumb" src={x.type === 'image' ? `${previewUrl}${x.src}` : `${previewUrl}.cache/thumbs/${assetName(x.src)}.jpg`} alt="" />}
-                    <span className="ellipsis grow asset-name">@{assetName(x.src)}</span><em>Asset · {x.type}</em>
-                  </div>
-                );
-                return x.kind === 'style' ? (
-                  <div key={x.item.id} className={`mention ${i === pick ? 'on' : ''}`} onMouseDown={(e) => (e.preventDefault(), attach(x))} onMouseEnter={() => setPick(i)}>
-                    <span className="ref-ico"><Icon name="layers" size={13} /></span><span className="ellipsis grow">{x.item.title}</span><em>{x.item.source === 'reference' ? 'My style' : x.item.source === 'preset' ? 'Preset' : 'prompt-motion'}</em>
-                  </div>
-                ) : (
-                  <div key={x.url} className={`mention ${i === pick ? 'on' : ''}`} onMouseDown={(e) => (e.preventDefault(), attach(x))} onMouseEnter={() => setPick(i)}>
-                    <span className={`plat plat-${x.platform.toLowerCase()}`}>{x.platform}</span><span className="ellipsis grow">{x.url.replace(/^https?:\/\/(www\.)?/, '')}</span><em>Saved link</em>
-                  </div>
-                );
-              })}
-              <div className={`mention create ${pick === menuSize - 1 ? 'on' : ''}`} onMouseDown={(e) => (e.preventDefault(), setCreating(frag ?? ''))} onMouseEnter={() => setPick(menuSize - 1)}>
-                <Icon name="plus" size={13} /> Create agent{frag ? ` @${frag}` : ''}…
-              </div>
-            </div>
-          )}
-          <div className="hl" ref={hl} aria-hidden>{painted}{'\n'}</div>
-          <textarea
-            className="hl-input"
-            onScroll={(e) => hl.current && (hl.current.scrollTop = e.currentTarget.scrollTop)}
-            ref={input}
-            rows={4}
-            value={text}
-            placeholder={mode === 'orchestrate' ? 'Describe the goal. The Orchestrator plans, builds and edits with the whole team until it is done. Type @ to tag assets or styles.' : mode === 'generate' ? 'Describe the video, or type @ to pick an agent. Paste a reel link and @scout turns it into a style.' : selection.length ? 'What should change in the selected clips? Type @ for agents.' : 'e.g. cut the first 2 seconds, add a title over the intro. Type @ for agents.'}
-            onChange={(e) => (setText(e.target.value), setCaret(e.target.selectionStart), setPick(0))}
-            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-            onKeyDown={(e) => {
-              if (frag !== undefined) {
-                const n = menuSize;
-                if (e.key === 'ArrowDown') return (e.preventDefault(), setPick((pick + 1) % n));
-                if (e.key === 'ArrowUp') return (e.preventDefault(), setPick((pick - 1 + n) % n));
-                if (e.key === 'Enter' || e.key === 'Tab') return (e.preventDefault(), pick < options.length ? complete(options[pick].name) : pick < options.length + extras.length ? attach(extras[pick - options.length]) : setCreating(frag));
-                if (e.key === 'Escape') return (e.preventDefault(), setCaret(0));
-              }
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
-            }}
-          />
-        </div>
-        <div className="row">
-          <button className="icon" title="Upload an asset and tag it in the prompt" disabled={!!busy} onClick={attachAsset}><Icon name="upload" /></button>
-          <button className="icon" title="Study a reference video file with Scout" disabled={!!busy} onClick={() => inspire({pick: true}, text.trim() || undefined)}><Icon name="film" /></button>
-          <span className="muted small ellipsis">{busy ?? (target ? `To @${target.name}` : mode === 'orchestrate' ? 'Runs everything itself, no approvals' : mode === 'generate' ? 'Plan first, then build' : 'Edits apply live and can be undone')}</span>
-          <span className="spacer" />
-          <button className="primary" disabled={!text.trim() || !!busy} onClick={() => submit()}>{target?.name === 'scout' ? 'Study' : target?.name === 'orchestrator' || (!target && mode === 'orchestrate') ? 'Go' : target && target.name !== 'director' ? 'Run' : mode === 'generate' && !target?.custom ? 'Plan' : 'Run'} <kbd>⌘↵</kbd></button>
-        </div>
+        <button className="icon" title="Add media to the prompt, or a reference video for Scout" onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setCardMenu({x: r.left, y: r.top - 84, items: [
+            {label: 'Add media to this prompt…', onClick: attachAsset},
+            {label: 'Break down a reference video (Scout)…', disabled: !!busy, onClick: () => inspire({pick: true}, text.trim() || undefined)},
+          ]});
+        }}><Icon name="plus" size={15} /></button>
+        <span className="cb-hint ellipsis">{busy ?? (target ? `To @${target.name}` : '')}</span>
+        <button className={`cb-send ${text.trim() ? 'ready' : ''}`} disabled={!text.trim()} onClick={() => submit()} title={`${busy ? 'Queue: runs when the current agent finishes' : target?.name === 'scout' ? 'Study' : target?.name === 'orchestrator' || (!target && mode === 'orchestrate') ? 'Go' : mode === 'generate' && !target?.custom ? 'Plan' : 'Run'} (⌘↵)`}>
+          {busy ? <span className="cb-q">Queue</span> : <Icon name="arrowUp" size={15} />}
+        </button>
       </div>
-      {creating !== null && settings && (
+      </div>
+    </div>
+  );
+
+  const formModal = creating !== null && settings && (
+    <AgentForm
+      initial={creating}
+      models={settings.available}
+      defaultModel={settings.models.editor}
+      run={run}
+      onClose={(name) => {
+        setCreating(null);
+        window.dispatchEvent(new Event('vs-settings'));
+        if (name) complete(name);
+      }}
+    />
+  );
+
+  const form = (
+    <>
+      <ContextMenu menu={cardMenu} onClose={() => setCardMenu(null)} />
+      {formModal}
+      {keeping && settings && (
         <AgentForm
-          initial={creating}
+          initial={handleOf(keeping.name)}
+          instructionsInit={specialistInstructions(keeping)}
+          title={`Keep ${keeping.name}`}
+          note={`${keeping.name} was made by the Orchestrator for one job. Saved, it becomes your own @agent: call it from any project. It edits the timeline like the Editor and can ask Builders for motion graphics.`}
           models={settings.available}
-          defaultModel={settings.models.editor}
+          defaultModel={keeping.model}
           run={run}
           onClose={(name) => {
-            setCreating(null);
+            setKeeping(null);
             window.dispatchEvent(new Event('vs-settings'));
-            if (name) complete(name);
+            if (name) toast(`Saved @${name}. Type @${name} to call it.`, 'info');
           }}
         />
       )}
+    </>
+  );
+
+  if (full) return (
+    <div className="agent-panel full">
+      <div className="full-left">
+        {header}
+        <div className="feed">{agents.length ? <>{cards}{feedPage.sentinel}</> : empty}</div>
+        {composer}
+      </div>
+      <div className="full-main">
+        {plan ? <div className="full-plan">{planCard}</div>
+          : shown ? <AgentView inline a={shown} agents={agents} run={run} onClose={() => setViewing(null)} onOpen={setViewing} onRetry={retry(shown.id)} onDetails={() => setDetails(shown.id)} />
+            : <div className="full-empty"><Icon name="sparkles" size={28} /><b>No agents yet</b><span className="muted">Write a goal on the left. Every agent shows up here as it works.</span></div>}
+      </div>
+      {detailed && <AgentView a={detailed} agents={agents} run={run} onClose={() => setDetails(null)} onOpen={(id) => (setViewing(id), setDetails(id))} onRetry={retry(detailed.id)} />}
+      {form}
     </div>
   );
-}
+
+  return (
+    <div className="agent-panel">
+      {header}
+      <div className="feed">
+        {!agents.length && !plan && empty}
+        {planCard}
+        {cards}
+        {feedPage.sentinel}
+      </div>
+      {composer}
+      {viewed && <AgentView a={viewed} agents={agents} run={run} onClose={() => setViewing(null)} onOpen={setViewing} onRetry={retry(viewed.id)} />}
+      {form}
+    </div>
+  );
+});
 
 // A user-made agent: an Editor with its own name, speciality and model, reachable as @name.
-function AgentForm({initial, models, defaultModel, run, onClose}: {initial: string; models: string[]; defaultModel: string; run: <T>(p: Promise<T>) => Promise<T | undefined>; onClose: (name?: string) => void}) {
+const CAP_ICON: Record<string, React.ComponentProps<typeof Icon>['name']> = {timeline: 'scissors', vision: 'eye', audio: 'volume', motion: 'shapes', product: 'image', research: 'search'};
+const CAP_LABEL: Record<string, string> = {timeline: 'Edit timeline', vision: 'See & hear', audio: 'Audio', motion: 'Motion graphics', product: 'Cutouts', research: 'Web research'};
+// one-click starting points; the user edits them
+const STARTERS: {name: string; label: string; text: string; caps?: string[]}[] = [
+  {name: 'colorist', label: 'Colorist', text: 'You are a colorist. Give the footage one consistent, flattering look: pick a grade that fits the mood, keep skin tones natural, add subtle grain and vignette. Never change the cut or the timing.'},
+  {name: 'captioner', label: 'Captions', text: 'You are a captions specialist. Add short, punchy word-timed captions for every spoken line, bottom safe area, highlight the key words in the accent colour. Never change the footage.'},
+  {name: 'hook-doctor', label: 'Hook doctor', text: 'You fix the first 3 seconds. Find the strongest line in the footage (pick_highlights, find_moments), open on it, add a bold text hook and a punch-in. Keep the rest of the cut as it is.'},
+  {name: 'reviewer', label: 'Reviewer', text: 'You review the cut like a picky viewer. Watch the timeline, list every problem (dead air, weak hook, unreadable text, jump cuts, audio levels) with timecodes and a fix for each. Change nothing.', caps: ['vision']},
+];
+
+export function AgentForm({initial, instructionsInit = '', capsInit, title = 'New agent', note, models, defaultModel, run, onClose}: {initial: string; instructionsInit?: string; capsInit?: string[]; title?: string; note?: string; models: string[]; defaultModel: string; run: <T>(p: Promise<T>) => Promise<T | undefined>; onClose: (name?: string) => void}) {
   const [name, setName] = useState(initial);
-  const [instructions, setInstructions] = useState('');
+  const [instructions, setInstructions] = useState(instructionsInit);
   const [model, setModel] = useState(defaultModel);
+  // undefined = can use every tool; a list limits it to those abilities
+  const [caps, setCaps] = useState<string[] | undefined>(capsInit);
+  const [saving, setSaving] = useState(false);
+  const isNew = title === 'New agent';
+  const valid = /^[A-Za-z][\w-]{1,23}$/.test(name) && instructions.trim().length > 0;
+  const color = agentColor(name || 'agent');
   const save = async () => {
-    const r = await run(call('agents:save', {name, instructions, model}));
+    if (!valid || saving) return;
+    setSaving(true);
+    const r = await run(call('agents:save', {name, instructions, model, ...(caps && {capabilities: caps})}));
+    setSaving(false);
     if (r) onClose(name);
   };
+  const toggle = (c: string) => caps && setCaps(caps.includes(c) ? caps.filter((x) => x !== c) : [...caps, c]);
   return (
-    <div className="modal" onClick={() => onClose()}>
-      <div className="modal-body" onClick={(e) => e.stopPropagation()}>
-        <div className="row"><h2>New agent</h2><span className="spacer" /><button className="icon" onClick={() => onClose()}><Icon name="x" size={14} /></button></div>
-        <p className="muted small">An agent you can call with @name from any project. It edits the timeline like the Editor and can ask Builders for motion graphics, following your instructions.</p>
-        <label className="field col"><span>Name</span><input autoFocus placeholder="colorist" value={name} onChange={(e) => setName(e.target.value.replace(/[^\w-]/g, ''))} /></label>
-        <label className="field col"><span>What it does</span><textarea rows={6} placeholder={'e.g. You are a captions specialist. Add short, punchy captions for every spoken line, 2 lines max, bottom safe area, white on a dark box. Never change the footage.'} value={instructions} onChange={(e) => setInstructions(e.target.value)} /></label>
-        <label className="field"><span>Model</span><select value={model} onChange={(e) => setModel(e.target.value)}>{models.map((m) => <option key={m} value={m}>{modelLabel(m)}</option>)}</select></label>
-        <div className="row"><span className="spacer" /><button className="ghost" onClick={() => onClose()}>Cancel</button><button className="primary" disabled={!name || !instructions.trim()} onClick={save}>Create @{name || 'agent'}</button></div>
+    <div className="modal" onClick={() => onClose()} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+      <div className="modal-body agent-form" onClick={(e) => e.stopPropagation()}>
+        <div className="af-head">
+          <span className="af-avatar" style={{['--c' as any]: color}}>{(name || '?').slice(0, 1).toUpperCase()}</span>
+          <div className="grow">
+            <h2>{title}</h2>
+            <p className="muted small">{note ?? 'Saved for every project. Call it with @name, or drop it into a Canvas pipeline.'}</p>
+          </div>
+          <button className="icon" title="Close" onClick={() => onClose()}><Icon name="x" size={14} /></button>
+        </div>
+
+        <div className="af-body">
+          {isNew && !instructions.trim() && (
+            <div className="af-starters">
+              <span className="af-label">Start from</span>
+              <div>{STARTERS.map((s) => <button key={s.name} className="af-chip" onClick={() => (setInstructions(s.text), !name && setName(s.name), setCaps(s.caps))}>{s.label}</button>)}</div>
+            </div>
+          )}
+
+          <label className="af-field">
+            <span className="af-label">Handle</span>
+            <span className={`af-handle ${name && !/^[A-Za-z][\w-]{1,23}$/.test(name) ? 'bad' : ''}`}>
+              <b>@</b>
+              <input autoFocus spellCheck={false} maxLength={24} placeholder="colorist" value={name} onChange={(e) => setName(e.target.value.replace(/[^\w-]/g, ''))} onKeyDown={(e) => e.key === 'Enter' && save()} />
+            </span>
+            {name && !/^[A-Za-z][\w-]{1,23}$/.test(name) && <em className="af-hint bad">Start with a letter, 2–24 characters</em>}
+          </label>
+
+          <label className="af-field">
+            <span className="af-label">Instructions<em>{instructions.length}/4000</em></span>
+            <textarea rows={6} maxLength={4000} placeholder="Who it is, what it does, and what it must never touch. Everything wired into it in a pipeline is added as context." value={instructions} onChange={(e) => setInstructions(e.target.value)} onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === 'Enter' && save()} />
+          </label>
+
+          <div className="af-field">
+            <span className="af-label">Model</span>
+            <div className="seg af-seg">{models.map((m) => <button key={m} className={model === m ? 'on' : ''} onClick={() => setModel(m)}>{modelLabel(m)}</button>)}</div>
+          </div>
+
+          <div className="af-field">
+            <span className="af-label">Access</span>
+            <div className="seg af-seg">
+              <button className={!caps ? 'on' : ''} onClick={() => setCaps(undefined)}>Full editor</button>
+              <button className={caps ? 'on' : ''} onClick={() => setCaps(caps ?? ['vision', 'timeline'])}>Only what I pick</button>
+            </div>
+            {caps ? (
+              <div className="af-caps">
+                {Object.keys(AGENT_CAPS).map((c) => (
+                  <button key={c} className={`af-cap ${caps.includes(c) ? 'on' : ''}`} onClick={() => toggle(c)} aria-pressed={caps.includes(c)}>
+                    <Icon name={CAP_ICON[c] ?? 'sliders'} size={14} />
+                    <span><b>{CAP_LABEL[c] ?? c}</b><em>{AGENT_CAPS[c]}</em></span>
+                    <i className="af-check">{caps.includes(c) && <Icon name="check" size={11} />}</i>
+                  </button>
+                ))}
+              </div>
+            ) : <em className="af-hint">Every editing, audio and graphics tool, like the Editor. Pick a few instead for a reviewer that only looks and reports.</em>}
+          </div>
+        </div>
+
+        <div className="af-foot">
+          <span className="muted small">{caps ? `${caps.length} abilit${caps.length === 1 ? 'y' : 'ies'}` : 'Full access'} · {modelLabel(model)}</span>
+          <span className="spacer" />
+          <button className="ghost" onClick={() => onClose()}>Cancel</button>
+          <button className="primary" disabled={!valid || saving} onClick={save}>{saving ? 'Saving…' : `${isNew ? 'Create' : 'Save'} @${name || 'agent'}`}</button>
+        </div>
       </div>
     </div>
   );
 }
 
-function AgentCard({a, onRetry}: {a: Agent; onRetry: () => void}) {
-  const [open, setOpen] = useState(false);
+const ago = (secs: number) => (secs < 60 ? `${secs}s` : secs < 3600 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, '0')}s` : `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`);
+
+// One agent in the feed. Sub-agents sit under the agent that started them, joined by a line (depth).
+function AgentCard({a, run, selected, depth = 0, onOpen, onRetry, onMenu}: {a: Agent; run: <T>(p: Promise<T>) => Promise<T | undefined>; selected?: boolean; depth?: number; onOpen: () => void; onRetry: (mode?: 'again' | 'continue') => void; onMenu: (e: React.MouseEvent) => void}) {
   const [, tick] = useState(0);
   useEffect(() => {
     if (a.status !== 'running') return;
     const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
   }, [a.status]);
-  const last = [...a.log].reverse().find((e) => e.type !== 'done');
-  const done = a.log.find((e) => e.type === 'done');
-  const secs = Math.round(((done ? done.at : Date.now()) - a.startedAt) / 1000);
+  const log = currentRun(a.log);
+  const last = [...log].reverse().find((e) => e.type !== 'done');
+  const done = log.find((e) => e.type === 'done');
+  const steps = log.filter((e) => e.type === 'tool').length;
+  const secs = Math.max(0, Math.round(((done ? done.at : a.status === 'running' ? Date.now() : log.at(-1)?.at ?? a.startedAt) - a.startedAt) / 1000));
+  const err = a.status === 'error' && !a.queued ? [...log].reverse().find((e) => e.type === 'error')?.text : undefined;
+  const runs = a.log.filter((e) => e.type === 'restart').length + 1;
   return (
-    <div className={`agent-card ${a.status}`} style={{['--c' as any]: a.color}}>
-      <div className="row" onClick={() => setOpen(!open)}>
-        <Avatar agent={a} size={40} />
+    <div className={`agent-card ${a.queued ? 'queued' : a.status} ${a.question ? 'asking' : ''} ${selected ? 'sel' : ''} ${depth ? `sub d${Math.min(depth, 3)}` : ''}`} style={{['--c' as any]: a.color}} onClick={onOpen} onContextMenu={onMenu} title="Open this agent · right-click for more">
+      <div className="row">
+        <Avatar agent={a} size={depth ? 26 : 32} />
         <div className="agent-meta">
-          <div><b>{a.name}</b> <span className={`model ${modelLabel(a.model).toLowerCase()}`}>{modelLabel(a.model)}</span></div>
-          <div className="muted small ellipsis" title={a.purpose}>{a.role === 'specialist' ? `${a.capabilities?.length ? a.capabilities.join(' · ') : 'Specialist'}` : ROLE_LABEL[a.role]}{a.parentName ? ` · by ${a.parentName}` : ''}</div>
+          <div className="agent-name"><b className="ellipsis" title={a.name}>{a.name}</b><span className={`model ${modelLabel(a.model).toLowerCase()}`}>{modelLabel(a.model)}</span></div>
+          <div className="ac-sub ellipsis" title={a.purpose}>{a.role === 'specialist' ? `${a.capabilities?.length ? a.capabilities.join(' · ') : 'Specialist'}` : ROLE_LABEL[a.role]}</div>
         </div>
         <span className="spacer" />
-        <span className="muted small">{secs}s</span>
-        <span className={`status ${a.status}`}>{a.status === 'running' ? <i className="spin" /> : a.status === 'done' ? <Icon name="check" size={14} /> : <Icon name="x" size={14} />}</span>
+        <span className="ac-meta">{runs > 1 && <em title={`Run ${runs} times; earlier runs are in its history`}>run {runs}</em>}{steps > 0 && <em title={`${steps} tool calls`}>{steps} step{steps === 1 ? '' : 's'}</em>}{!a.queued && <span>{ago(secs)}</span>}</span>
+        <span className={`status ${a.queued ? 'queued' : a.status}`}>{a.question ? <Icon name="message" size={14} /> : a.status === 'running' ? <i className="spin" /> : a.queued ? <Icon name="retry" size={13} /> : a.status === 'done' ? <Icon name="check" size={14} /> : <Icon name="x" size={14} />}</span>
       </div>
-      {last && <div className={`last ${last.type}`}>{fmt(last)}</div>}
-      {a.status === 'error' && a.retryable && (
-        <div className="row retry-row">
-          <span className="muted small">Runs the same job again. Change its model from the agents in the top bar.</span>
-          <span className="spacer" />
-          <button className="primary small" onClick={(e) => (e.stopPropagation(), onRetry())}><Icon name="retry" size={13} /> Retry</button>
-        </div>
-      )}
-      {open && <div className="log">{a.log.map((e, i) => <div key={i} className={e.type}>{fmt(e)}</div>)}</div>}
+      {a.queued ? <div className="last queued">{a.queued} is queued: it starts when the agent before it finishes</div>
+        : a.question ? <QuestionBox a={a} run={run} compact />
+        : err ? <div className="ac-error"><span className="ellipsis" title={err}>{err}</span>{a.retryable && <button className="ghost small" onClick={(e) => (e.stopPropagation(), onRetry(a.continuable ? 'continue' : 'again'))}><Icon name="retry" size={11} /> {a.continuable ? 'Continue' : 'Retry'}</button>}</div>
+        : last && <div className={`last ${last.type} ${a.status === 'running' ? 'live' : ''}`}>{fmt(last)}</div>}
     </div>
   );
 }
 
+// The Orchestrator's task board, read from its latest "Tasks:" update.
+type Task = {state: 'todo' | 'doing' | 'done' | 'blocked'; owner: string; title: string};
+function tasksOf(agents: Agent[]): {tasks: Task[]; live: boolean} | null {
+  const o = agents.find((a) => a.role === 'orchestrator');
+  const text = o && [...o.log].reverse().find((e) => e.type === 'text' && e.text?.startsWith('Tasks:'))?.text;
+  if (!o || !text) return null;
+  const mark: Record<string, Task['state']> = {x: 'done', '~': 'doing', ' ': 'todo', '!': 'blocked'};
+  const tasks = text.split('\n').slice(1).map((l) => l.match(/^\[(.)\]\s*([^:]+):\s*(.+)$/)).filter((m): m is RegExpMatchArray => !!m).map((m) => ({state: mark[m[1]] ?? 'todo', owner: m[2].trim(), title: m[3].trim()}));
+  return tasks.length ? {tasks, live: o.status === 'running'} : null;
+}
+function TaskBoard({board, onClose}: {board: {tasks: Task[]; live: boolean}; onClose: () => void}) {
+  const [open, setOpen] = useState(true);
+  const done = board.tasks.filter((t) => t.state === 'done').length;
+  const color = (o: string) => agentColor(o === 'builders' ? 'builder' : o);
+  return (
+    <div className={`taskboard ${open ? 'open' : ''}`}>
+      <button className="tb-head" onClick={() => setOpen(!open)}>
+        <Icon name="list" size={13} /><b>Tasks</b><span className="tb-count">{done}/{board.tasks.length}</span>
+        <span className="tb-bar"><i style={{width: `${(done / board.tasks.length) * 100}%`}} /></span>
+        <span className={`tb-caret ${open ? 'open' : ''}`}><Icon name="chevronRight" size={12} /></span>
+        <span className="tb-close" role="button" title="Hide the task list" onClick={(e) => (e.stopPropagation(), onClose())}><Icon name="x" size={12} /></span>
+      </button>
+      {open && (
+        <ul>
+          {board.tasks.map((t, i) => (
+            <li key={i} className={`t-${t.state}`}>
+              <span className="tb-mark">{t.state === 'done' ? <Icon name="check" size={10} /> : t.state === 'doing' && board.live ? <i className="spin" /> : t.state === 'blocked' ? '!' : null}</span>
+              <span className="tb-owner" style={{['--c' as any]: color(t.owner)}}>{t.owner}</span>
+              <span className="ellipsis" title={t.title}>{t.title}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// "Hook Finder" -> "hook-finder": a valid @handle (letters first, 2-24 chars)
+const handleOf = (name: string) => (name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 24) || 'helper').padEnd(2, 'x');
+// what a kept specialist is told to be: its expertise and the job it did, as the starting instructions
+const specialistInstructions = (a: Agent) => {
+  const args = a.job?.args ?? {};
+  const expertise = String(args.brief ?? '').replace(/^A specialist for: /, '');
+  const parts = [expertise && `You are ${a.name}. ${expertise}`, (args.task ?? a.purpose) && `The kind of job you were made for:\n${args.task ?? a.purpose}`, a.capabilities?.length ? `Strengths: ${a.capabilities.join(', ')}.` : ''];
+  return parts.filter(Boolean).join('\n\n').slice(0, 4000) || `You are ${a.name}.`;
+};
+
 const fmt = (e: Agent['log'][number]) =>
-  e.type === 'tool' ? `${e.tool?.replace(/^mcp__\w+?__/, '').replace(/_/g, ' ')} ${e.file?.split('/').slice(-2).join('/') ?? ''}` : e.type === 'done' ? `Done${e.cost ? ` · $${e.cost.toFixed(3)} equiv.` : ''}` : e.text ?? '';
+  e.type === 'user' || e.type === 'answer' ? `You: ${e.text}` : e.type === 'ask' ? `Asks: ${e.text}` : e.type === 'tool' ? `${e.tool?.replace(/^mcp__\w+?__/, '').replace(/_/g, ' ')} ${e.file?.split('/').slice(-2).join('/') ?? ''}` : e.type === 'done' ? `Done${e.cost ? ` · $${e.cost.toFixed(3)} equiv.` : ''}` : e.text ?? '';

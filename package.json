@@ -16,11 +16,15 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.322",
+    "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.322",
+    "@huggingface/transformers": "^4.3.2",
     "@remotion/bundler": "^4.0.543",
+    "@remotion/fonts": "^4.0.543",
     "@remotion/google-fonts": "4.0.543",
     "@remotion/player": "^4.0.543",
     "@remotion/renderer": "^4.0.543",
     "@vitejs/plugin-react": "^6.3.0",
+    "ffmpeg-static": "^5.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "remotion": "^4.0.543",
@@ -39,7 +43,7 @@
     "productName": "Storyforge",
     "asar": false,
     "directories": {
-      "output": "release"
+      "output": "release.noindex"
     },
     "files": [
       "electron/**",
@@ -48,8 +52,12 @@
       "template/**",
       "skills-plugin/**",
       "presets/**",
+    "assets/**",
       "package.json",
-      "!**/.cache/**"
+      "!**/.cache/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/win32/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/darwin/x64/**"
     ],
     "mac": {
       "target": [

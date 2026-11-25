@@ -12,12 +12,26 @@ export const libraryFile = path.join(projectsRoot, 'library', 'prompt-motion.jso
 export const referencesFile = path.join(projectsRoot, 'library', 'references.json');
 const readRefs = () => (fs.existsSync(referencesFile) ? JSON.parse(fs.readFileSync(referencesFile, 'utf8')) : []);
 
-export function addReference({title, prompt, poster, url, platform, palette, summary, format, traits}) {
-  const item = {id: `ref-${Date.now().toString(36)}`, source: 'reference', kind: 'prompt', title, prompt, poster, url, creator: platform, palette, summary, format, traits, categories: ['reference'], createdAt: Date.now()};
+export function addReference({title, prompt, poster, url, platform, palette, summary, format, traits, breakdown}) {
+  const item = {id: `ref-${Date.now().toString(36)}`, source: 'reference', kind: 'prompt', title, prompt, poster, url, creator: platform, palette, summary, format, traits, ...(breakdown && {breakdown}), categories: ['reference'], createdAt: Date.now()};
   fs.mkdirSync(path.dirname(referencesFile), {recursive: true});
   fs.writeFileSync(referencesFile, JSON.stringify([item, ...readRefs()], null, 2));
   return item;
 }
+
+// A reusable brief or format an agent wrote (Scout, the Orchestrator): saved under My styles, reusable with @ in any project.
+// The same title replaces the earlier version instead of piling up copies.
+export function savePreset({title, brief, summary, format, by = 'Agent'}) {
+  const refs = readRefs();
+  const old = refs.find((r) => r.title.toLowerCase() === title.toLowerCase() && r.template);
+  const item = {...(old ?? {}), id: old?.id ?? `tpl-${Date.now().toString(36)}`, source: 'reference', kind: 'prompt', template: true, title, prompt: brief, summary: summary ?? brief.split('\n')[0].slice(0, 200), format, creator: by, categories: ['reference'], createdAt: old?.createdAt ?? Date.now(), updatedAt: Date.now()};
+  fs.mkdirSync(path.dirname(referencesFile), {recursive: true});
+  fs.writeFileSync(referencesFile, JSON.stringify([item, ...refs.filter((r) => r.id !== item.id)], null, 2));
+  return {item, replaced: !!old};
+}
+
+export const listSaved = () => readRefs().map(({id, title, summary, template, creator, prompt}) => ({id, title, summary, kind: template ? 'brief' : 'style', by: creator, chars: prompt?.length ?? 0}));
+export const readSaved = (title) => readRefs().find((r) => r.title.toLowerCase() === String(title).toLowerCase()) ?? null;
 
 export function removeReference(id) {
   fs.writeFileSync(referencesFile, JSON.stringify(readRefs().filter((r) => r.id !== id), null, 2));

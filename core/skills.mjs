@@ -44,6 +44,8 @@ const scan = (dir, plugin, builtin) =>
 
 // Built-in skills first; id is what the SDK `skills` option expects.
 export const listSkills = () => [...scan(builtinDir, 'storyforge', true), ...scan(pluginDir, PLUGIN, false)];
+// with the agents each built-in skill is offered to (empty = installed but not offered to anyone)
+export const listSkillsWithRoles = () => listSkills().map((k) => ({...k, roles: k.builtin ? rolesUsing(k.name) : ['all']}));
 
 // Copies one skill folder (must contain SKILL.md) into the plugin. Returns the installed name.
 export function addSkillFolder(src, {source} = {}) {
@@ -96,9 +98,37 @@ export function removeSkill(name) {
 }
 
 // SDK options for an agent: load the plugin and enable the given skills (all installed minus disabled).
-export function skillOptions(disabled = []) {
+// Which built-in skills each agent gets. Every skill offered costs tokens on every request (its description is in
+// the prompt) and a loaded skill costs far more, so each agent only sees the few that fit its job; the rest stay
+// installed (visible in Settings) but are not offered. Skills the user adds themselves go to every agent.
+const MOTION = ['motion-design', 'remotion-scenes', 'remotion-best-practices', 'remotion-multimedia', 'remotion-markup', 'bang-motion', 'animated-shorts', 'anything2explainer', 'openmontage-motion-graphics', 'openmontage-canvas-procedural-animation', 'openmontage-svg-character-animation', 'openmontage-d3-viz', 'hyperframes-motion-doctrine'];
+const EDIT = ['video-editing', 'social-formats', 'herk-short-form-edit', 'herk-edit-video', 'herk-cut-silences', 'herk-cut-mistakes', 'herk-hyperframes-video-beats', 'hyperframes-seam-craft', 'hyperframes-captions-overlay', 'openmontage-sound-effects', 'ffmpeg-skill'];
+const STORY = ['social-formats', 'video-editing', 'reel-breakdown', 'herk-video-storytelling', 'herk-short-form-video', 'herk-style-library', 'video-talkcraft', 'video-shotcraft', 'anything2explainer', 'animated-shorts', 'openmontage-create-video', 'motion-design'];
+const MUSIC = ['openmontage-music', 'openmontage-music-to-video', 'herk-hyperframes-video-beats'];
+const RESEARCH = ['reel-breakdown', 'social-formats', 'herk-style-library', 'video-editing'];
+export const ROLE_SKILLS = {
+  orchestrator: ['social-formats', 'reel-breakdown', 'herk-make-a-video', 'openmontage-create-video'],
+  director: STORY,
+  builder: MOTION,
+  reviewer: ['motion-design', 'remotion-best-practices', 'hyperframes-motion-doctrine'],
+  editor: EDIT,
+  scout: RESEARCH,
+  music: MUSIC,
+  soundtrack: [...MUSIC, 'openmontage-sound-effects'],
+};
+// specialists get the skills of what they can do
+const CAP_SKILLS = {timeline: EDIT, motion: MOTION, audio: [...MUSIC, 'openmontage-sound-effects'], research: RESEARCH, vision: RESEARCH, product: ['motion-design', 'remotion-scenes']};
+export function skillsFor(role, capabilities) {
+  if (role === 'specialist') return [...new Set((capabilities ?? []).flatMap((c) => CAP_SKILLS[c] ?? []))];
+  return ROLE_SKILLS[role] ?? null; // null: an unknown role gets everything
+}
+// For the Settings list: which agents are offered a skill.
+export const rolesUsing = (name) => Object.entries(ROLE_SKILLS).filter(([, l]) => l.includes(name)).map(([r]) => r);
+
+export function skillOptions(disabled = [], {role, capabilities} = {}) {
   const all = listSkills();
-  const ids = all.map((s) => s.id).filter((id) => !disabled.includes(id));
+  const allowed = role ? skillsFor(role, capabilities) : null;
+  const ids = all.filter((s) => !s.builtin || !allowed || allowed.includes(s.name)).map((s) => s.id).filter((id) => !disabled.includes(id));
   if (!ids.length) return {};
   const plugins = [builtinDir, pluginDir].filter((d) => fs.existsSync(path.join(d, '.claude-plugin', 'plugin.json'))).map((p) => ({type: 'local', path: p}));
   return {plugins, skills: ids};

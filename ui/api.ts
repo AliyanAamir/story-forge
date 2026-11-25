@@ -1,16 +1,19 @@
 export type Clip = {
-  id: string; track: string; type: 'scene' | 'video' | 'image' | 'audio' | 'text'; start: number; duration: number;
+  id: string; track: string; type: 'scene' | 'video' | 'image' | 'audio' | 'text' | 'captions'; start: number; duration: number;
   name?: string; scene?: string; brief?: string; src?: string; trimBefore?: number; sourceDuration?: number;
   volume?: number; opacity?: number; scale?: number; x?: number; y?: number; fadeIn?: number; fadeOut?: number;
   text?: string; fontSize?: number; color?: string; background?: string; align?: 'top' | 'center' | 'bottom'; fontWeight?: number;
   speed?: number; transition?: 'fade' | 'slide' | 'zoom' | 'wipe'; fit?: 'contain' | 'cover';
+  transitionIn?: {type: string; frames: number} | null; motion?: string; motionAmount?: number; role?: 'music' | 'sfx'; duck?: number; volumeKeys?: [number, number][];
+  words?: {text: string; start: number; end: number}[]; captionStyle?: string; highlight?: string[]; captionY?: number;
+  captionColor?: string; captionAccent?: string; captionBg?: string; captionStroke?: boolean; captionScale?: number; font?: string; captionFont?: string; alpha?: boolean; matteOf?: string;
 };
 export type Track = {id: string; kind: 'video' | 'audio'; name: string; muted?: boolean; hidden?: boolean; locked?: boolean};
 export type Media = {src: string; type: 'video' | 'audio' | 'image'; duration: number; width?: number; height?: number; hasAudio?: boolean; thumb?: string | null};
 export type Project = {title: string; fps: number; width: number; height: number; style: string; tracks: Track[]; clips: Clip[]; media: Media[]};
 export type Snapshot = {project: Project; canUndo: boolean; canRedo: boolean};
-export type AgentEvent = {type: 'text' | 'tool' | 'done' | 'error'; text?: string; tool?: string; file?: string; cost?: number; ms?: number; at: number};
-export type Agent = {id: string; role: Role; name: string; model: string; color: string; status: 'running' | 'done' | 'error'; log: AgentEvent[]; focus: string | null; startedAt: number; retryable?: boolean; parent?: string; parentName?: string; purpose?: string; capabilities?: string[]};
+export type AgentEvent = {type: 'text' | 'tool' | 'done' | 'error' | 'ask' | 'user' | 'answer' | 'restart'; text?: string; tool?: string; file?: string; cost?: number; ms?: number; at: number};
+export type Agent = {id: string; role: Role; name: string; model: string; color: string; status: 'running' | 'done' | 'error'; log: AgentEvent[]; focus: string | null; startedAt: number; retryable?: boolean; continuable?: boolean; job?: {kind: string; args: Record<string, any>}; parent?: string; parentName?: string; purpose?: string; capabilities?: string[]; question?: {id: string; text: string; options: string[]} | null; queued?: string};
 export type LibraryItem = {
   id: string; source: 'preset' | 'prompt-motion' | 'reference'; kind: 'prompt' | 'skill'; title: string; categories: string[]; prompt?: string | null;
   creator?: string; credit?: string; url?: string; poster?: string; preview?: string; skill?: {install?: string; repo?: string} | null; palette?: string[]; thumb?: string; summary?: string; format?: string; traits?: {typography: string; motion: string; pacing: string; composition: string};
@@ -18,7 +21,7 @@ export type LibraryItem = {
 export type Shot = {name: string; durationInFrames: number; brief: string};
 export type Plan = {title: string; style: string; shots: Shot[]; assets?: string[]};
 export type Direction = {title: string; prompt: string};
-export type Commit = {sha: string; when: string; message: string};
+export type Commit = {sha: string; when: string; message: string; at?: number};
 
 declare global {
   interface Window {
@@ -37,11 +40,13 @@ export const op = (name: string, args: object) => call<string | string[] | null>
 export const end = (c: Clip) => c.start + c.duration;
 export const projectDuration = (p: Project) => Math.max(0, ...p.clips.map(end));
 export const modelLabel = (m: string) => (m.includes('fable') ? 'Fable' : m.includes('opus') ? 'Opus' : m.includes('sonnet') ? 'Sonnet' : m.includes('haiku') ? 'Haiku' : m);
-export type Role = 'orchestrator' | 'director' | 'builder' | 'reviewer' | 'editor' | 'scout' | 'specialist';
-export type CustomAgent = {name: string; instructions: string; model: string};
+export type Role = 'orchestrator' | 'director' | 'builder' | 'reviewer' | 'editor' | 'scout' | 'specialist' | 'music' | 'soundtrack';
+export type CustomAgent = {name: string; instructions: string; model: string; capabilities?: string[]};
+// what each ability unlocks for a saved @agent (no list = everything)
+export const AGENT_CAPS: Record<string, string> = {timeline: 'Cut, trim, add clips, captions, music, transitions', vision: 'Watch footage and the cut, transcribe, find moments', audio: 'Voice-over, sound levels, music ducking', motion: 'Have Builders make animated scenes', product: 'Cut people and products out of images', research: 'Search and read the web for trends'};
 export type Settings = {concurrency: number; models: Record<Role, string>; available: string[]; customAgents: CustomAgent[]; disabledSkills: string[]; rules: Partial<Record<Role, string>>};
-export type Skill = {id: string; name: string; description: string; builtin: boolean; source: string | null; enabled: boolean};
-export const ROLE_NAME: Record<Role, string> = {orchestrator: 'Orchestrator', director: 'Director', builder: 'Builders', reviewer: 'Reviewer', editor: 'Editor', scout: 'Scout', specialist: 'Specialists'};
+export type Skill = {id: string; name: string; description: string; builtin: boolean; source: string | null; enabled: boolean; roles?: string[]};
+export const ROLE_NAME: Record<Role, string> = {orchestrator: 'Orchestrator', director: 'Director', builder: 'Builders', reviewer: 'Reviewer', editor: 'Editor', scout: 'Scout', specialist: 'Specialists', music: 'Music Researcher', soundtrack: 'Soundtrack Finder'};
 
 // Links pasted into prompts are shown as their own chips with the platform they come from.
 const PLATFORMS: [RegExp, string][] = [[/instagram\.com/, 'Instagram'], [/(facebook\.com|fb\.watch)/, 'Facebook'], [/tiktok\.com/, 'TikTok'], [/(youtube\.com|youtu\.be)/, 'YouTube'], [/vimeo\.com/, 'Vimeo'], [/(twitter\.com|x\.com)/, 'X'], [/dribbble\.com/, 'Dribbble'], [/behance\.net/, 'Behance'], [/github\.com/, 'GitHub']];
@@ -68,7 +73,7 @@ export function snap(value: number, points: number[], threshold: number) {
 }
 
 // One colour per agent, shared by avatars, the roster and @tags in prompts.
-export const AGENT_COLORS: Record<string, string> = {orchestrator: '#f783ac', director: '#ff6b6b', builder: '#fcc419', reviewer: '#22b8cf', editor: '#4dabf7', scout: '#51cf66', specialist: '#b197fc'};
+export const AGENT_COLORS: Record<string, string> = {orchestrator: '#f783ac', director: '#ff6b6b', builder: '#fcc419', reviewer: '#22b8cf', editor: '#4dabf7', scout: '#51cf66', specialist: '#b197fc', music: '#ff922b', soundtrack: '#20c997', 'music researcher': '#ff922b', 'soundtrack finder': '#20c997'};
 const CUSTOM_COLORS = ['#f06595', '#ff922b', '#94d82d', '#b197fc', '#20c997', '#e599f7'];
 export const agentColor = (name: string) => AGENT_COLORS[name.toLowerCase()] ?? CUSTOM_COLORS[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % CUSTOM_COLORS.length];
 
@@ -78,4 +83,10 @@ export type Gesture = {
   kind: 'move' | 'trim' | 'split' | 'add' | 'delete' | 'update';
   from: {start: number; duration: number; track: string}; to: {start: number; duration: number; track: string};
   edge?: 'left' | 'right'; at?: number;
+};
+
+// The events of an agent's latest run: a Run again / Continue keeps earlier runs in the log after a 'restart' marker
+export const currentRun = (log: AgentEvent[]) => {
+  for (let i = log.length - 1; i >= 0; i--) if (log[i].type === 'restart') return log.slice(i + 1);
+  return log;
 };

@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Icon} from './Icon';
 import {Agent, Clip, end, Gesture, op, Project, projectDuration, snap, tc} from '../api';
 import {Cursor} from './Preview';
@@ -8,7 +8,7 @@ import {ContextMenu, MenuItem, MenuState} from './ContextMenu';
 const HEADER = 132;
 const RULER = 28;
 const ROW = {video: 58, audio: 46};
-const TYPE_COLOR: Record<Clip['type'], string> = {scene: '#c9a24a', video: '#4a7bd0', image: '#3a9a92', audio: '#3f9a68', text: '#c8704a'};
+const TYPE_COLOR: Record<Clip['type'], string> = {scene: '#c9a24a', video: '#4a7bd0', image: '#3a9a92', audio: '#3f9a68', text: '#c8704a', captions: '#d0a03a'};
 
 type Ghost = {id: string; start: number; duration: number; track: string};
 type Props = {
@@ -27,6 +27,9 @@ export function Timeline({project, frame, seek, selection, setSelection, agents,
   const [ppf, setPpf] = useState(3); // pixels per frame
   const [snapOn, setSnapOn] = useState(true);
   const [ghost, setGhost] = useState<Ghost | null>(null);
+  // Select (V) or Blade (B): with the blade a click cuts the clip under the pointer, shift-click cuts every track there
+  const [tool, setTool] = useState<'select' | 'blade'>('select');
+  const [bladeAt, setBladeAt] = useState<number | null>(null);
   const [dropHint, setDropHint] = useState<{frame: number; track?: string} | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const lanes = useRef<HTMLDivElement>(null);
@@ -42,7 +45,32 @@ export function Timeline({project, frame, seek, selection, setSelection, agents,
   const rowsHeight = rows.reduce((n, r) => n + r.height, 0);
   const total = projectDuration(project);
   const width = Math.max((total + project.fps * 20) * ppf, 1200);
-  const clips = project.clips.map((c) => (ghost?.id === c.id ? {...c, ...ghost} : c));
+  const clips = useMemo(() => project.clips.map((c) => (ghost?.id === c.id ? {...c, ...ghost} : c)), [project.clips, ghost]);
+  const withAudio = useMemo(() => new Set(project.media.filter((m) => m.hasAudio).map((m) => m.src)), [project.media]);
+  const rowOf = useMemo(() => new Map(rows.map((r) => [r.track.id, r])), [rows]);
+
+  // only clips inside the visible stretch (plus a screen either side) are mounted
+  const [view, setView] = useState({left: 0, width: 2000});
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    let raf = 0;
+    const read = () => setView((v) => {
+      const n = {left: el.scrollLeft, width: el.clientWidth};
+      return Math.abs(n.left - v.left) < 40 && n.width === v.width ? v : n;
+    });
+    const onScroll = () => (cancelAnimationFrame(raf), (raf = requestAnimationFrame(read)));
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    el.addEventListener('scroll', onScroll, {passive: true});
+    return () => (ro.disconnect(), el.removeEventListener('scroll', onScroll), cancelAnimationFrame(raf));
+  }, []);
+  const winFrom = (view.left - HEADER - view.width) / ppf;
+  const winTo = (view.left + view.width * 2) / ppf;
+
+  // handlers change every render (they read the playhead); clips call them through this ref so they can stay memoized
+  const h = useRef({drag: (_e: React.PointerEvent, _c: Clip, _m: 'move' | 'left' | 'right') => {}, menu: (_e: React.MouseEvent, _c: Clip) => {}, seek, cut: (_e: React.MouseEvent, _c: Clip) => {}});
 
   // keep the playhead in view while playing
   useEffect(() => {
@@ -70,9 +98,25 @@ export function Timeline({project, frame, seek, selection, setSelection, agents,
   };
 
   // one drag handler for move, trim-left and trim-right; commits a single op on release
+  // Quick cut: split the clip at the frame under the pointer (snapping to the playhead when close); shift = all tracks.
+  const cutAt = (clientX: number, c: Clip, all: boolean) => {
+    let f = frameAt(clientX);
+    if (Math.abs((f - frame) * ppf) <= 6) f = frame;
+    const targets = all ? project.clips.filter((x) => x.start < f && end(x) > f && !project.tracks.find((t) => t.id === x.track)?.locked) : [c];
+    const hits = targets.filter((x) => f > x.start && f < end(x));
+    if (!hits.length) return toast('Too close to the clip edge to cut', 'info');
+    hits.forEach((x) => doOp('splitClip', {id: x.id, frame: f}));
+  };
+  const cut = (e: React.MouseEvent, c: Clip) => {
+    e.stopPropagation();
+    if (project.tracks.find((t) => t.id === c.track)?.locked) return;
+    cutAt(e.clientX, c, e.shiftKey);
+  };
+
   const drag = (e: React.PointerEvent, c: Clip, mode: 'move' | 'left' | 'right') => {
     e.stopPropagation();
     if (e.button !== 0) return;
+    if (tool === 'blade') return cut(e, c);
     if (project.tracks.find((t) => t.id === c.track)?.locked) return;
     const additive = e.shiftKey || e.metaKey;
     if (!selection.includes(c.id)) setSelection(additive ? [...selection, c.id] : [c.id]);
@@ -146,7 +190,6 @@ export function Timeline({project, frame, seek, selection, setSelection, agents,
     return out;
   }, [ppf, project.fps, width]);
 
-  const focusOf = (clipId: string) => agents.filter((a) => a.focus === clipId);
 
   const copy = (ids: string[]) => {
     clipboard = project.clips.filter((c) => ids.includes(c.id));
@@ -170,7 +213,10 @@ export function Timeline({project, frame, seek, selection, setSelection, agents,
   // ⌘C / ⌘X / ⌘V for clips; everything else is handled by the app-wide shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || (e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return;
+      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable]') || document.querySelector('.cv')) return;
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'b' || e.key === 'v')) return setTool(e.key === 'b' ? 'blade' : 'select');
+      if (e.key === 'Escape' && tool === 'blade') return setTool('select');
+      if (!(e.metaKey || e.ctrlKey)) return;
       const k = e.key.toLowerCase();
       if (k === 'c' && selection.length) (e.preventDefault(), copy(selection));
       else if (k === 'x' && selection.length) (e.preventDefault(), copy(selection), onDelete(false));
@@ -206,6 +252,21 @@ export function Timeline({project, frame, seek, selection, setSelection, agents,
       ...(visual ? [{label: 'Transition', disabled: locked, sub: (['fade', 'slide', 'zoom', 'wipe'] as const).map((t) => ({label: t[0].toUpperCase() + t.slice(1), checked: targets.every((x) => (x.fadeIn || x.fadeOut) && (x.transition ?? 'fade') === t), onClick: each((x) => ({transition: t, fadeIn: x.fadeIn || Math.round(project.fps / 2), fadeOut: x.fadeOut || Math.round(project.fps / 2)}))})).concat([{label: 'None', checked: targets.every((x) => !x.fadeIn && !x.fadeOut), onClick: each(() => ({fadeIn: 0, fadeOut: 0}))}])} as MenuItem] : []),
       {label: 'Fade in and out', hint: '½s', disabled: locked, onClick: each(() => ({fadeIn: Math.round(project.fps / 2), fadeOut: Math.round(project.fps / 2)}))},
       '-',
+      ...(!many && c.type === 'video' && !c.alpha ? [{label: 'Text behind subject…', disabled: locked, onClick: () => window.dispatchEvent(new CustomEvent('vs-behind-text', {detail: c.id}))} as MenuItem] : []),
+      ...(targets.some((x) => x.type === 'video' && withAudio.has(x.src!)) ? [{label: many ? 'Split audio from videos' : 'Split audio', hint: '⌥S', disabled: locked || targets.every((x) => x.type !== 'video' || (x.volume ?? 1) === 0), onClick: () => targets.filter((x) => x.type === 'video' && withAudio.has(x.src!) && (x.volume ?? 1) > 0).forEach((x) => doOp('detachAudio', {id: x.id}))} as MenuItem] : []),
+      ...(!many ? [{label: 'Cut', disabled: locked, sub: [
+        ...[1, 2, 5, 10].map((s) => ({label: `Chunks of ${s} s`, disabled: c.duration <= s * project.fps, onClick: () => doOp('splitEvery', {id: c.id, frames: s * project.fps})} as MenuItem)),
+        ...[2, 3, 4].map((n) => ({label: `${n} equal parts`, onClick: () => doOp('splitInto', {id: c.id, parts: n})} as MenuItem)),
+        '-' as MenuItem,
+        ...(c.type === 'video' || c.type === 'audio' ? [
+          {label: 'Split at pauses', onClick: () => doOp('splitAtSilences', {id: c.id})} as MenuItem,
+          {label: 'Remove silences', onClick: () => doOp('removeSilences', {id: c.id, threshold: 0.04})} as MenuItem,
+        ] : []),
+        ...(c.type === 'video' && frame > c.start && frame < end(c) ? [{label: 'Freeze frame here (2 s)', onClick: () => run(window.studio.call('clip:freeze', {id: c.id, frame, seconds: 2}))} as MenuItem] : []),
+        {label: 'Trim start to playhead', disabled: !(frame > c.start && frame < end(c)), onClick: () => doOp('trimClip', {id: c.id, edges: {start: frame}})} as MenuItem,
+        {label: 'Trim end to playhead', disabled: !(frame > c.start && frame < end(c)), onClick: () => doOp('trimClip', {id: c.id, edges: {end: frame}})} as MenuItem,
+        {label: 'Close gaps on this track', onClick: () => doOp('closeGaps', {track: c.track})} as MenuItem,
+      ]} as MenuItem] : []),
       {label: 'Move to new track', disabled: many || locked, onClick: () => doOp('clipToNewTrack', {id: c.id})},
       {label: 'Jump to start', onClick: () => seek(c.start)},
       {label: 'Jump to end', onClick: () => seek(end(c) - 1)},
@@ -250,10 +311,43 @@ export function Timeline({project, frame, seek, selection, setSelection, agents,
     setMenu({x: e.clientX, y: e.clientY, items});
   };
 
+  h.current = {drag, menu: clipMenu, seek, cut};
+
+  // Quick actions: a small bar over the selected clip with the edits people reach for most.
+  const one = selection.length === 1 ? clips.find((c) => c.id === selection[0]) : undefined;
+  const oneRow = one && rowOf.get(one.track);
+  const inside = !!one && frame > one.start && frame < end(one);
+  const av = !!one && (one.type === 'video' || one.type === 'audio');
+  const hasSound = !!one && (one.type === 'audio' || (one.type === 'video' && withAudio.has(one.src!)));
+  const qa = (icon: Parameters<typeof Icon>[0]['name'], title: string, onClick: () => void, disabled = false) => (
+    <button title={title} disabled={disabled} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => (e.stopPropagation(), onClick())}><Icon name={icon} size={13} /></button>
+  );
+  const quick = one && oneRow && !ghost && tool === 'select' && !oneRow.track.locked ? (
+    <div className="quick-bar" style={{left: Math.max(0, Math.max(one.start * ppf, (view.left - HEADER) + 4)), top: oneRow.top >= 30 ? oneRow.top - 30 : oneRow.top + oneRow.height + 2}} onPointerDown={(e) => e.stopPropagation()}>
+      {qa('scissors', 'Split at playhead (S)', () => doOp('splitClip', {id: one.id, frame}), !inside)}
+      {one.type === 'video' && hasSound && qa('music', 'Split audio onto its own clip (⌥S)', () => doOp('detachAudio', {id: one.id}), (one.volume ?? 1) === 0)}
+      {hasSound && qa('volumeOff', 'Remove silences', () => doOp('removeSilences', {id: one.id, threshold: 0.04}))}
+      {one.type === 'video' && qa('image', 'Freeze frame at playhead (2 s)', () => run(window.studio.call('clip:freeze', {id: one.id, frame, seconds: 2})), !inside)}
+      {av && qa('clip', 'Split into 2 equal parts', () => doOp('splitInto', {id: one.id, parts: 2}), one.duration < 2)}
+      <span className="qb-sep" />
+      {qa('chevronLeft', 'Trim start to playhead (Q)', () => doOp('trimClip', {id: one.id, edges: {start: frame}}), !inside)}
+      {qa('chevronRight', 'Trim end to playhead (W)', () => doOp('trimClip', {id: one.id, edges: {end: frame}}), !inside)}
+      <span className="qb-sep" />
+      {qa('copy', 'Duplicate (⌘D)', () => doOp('duplicateClip', {id: one.id}))}
+      {qa('sparkles', 'Ask an agent about this clip', () => onAskAgent([one.id]))}
+      {qa('trash', 'Delete (⌫)', () => onDelete(false))}
+    </div>
+  ) : null;
+
   return (
     <div className="timeline">
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
       <div className="tl-toolbar">
+        <div className="tl-tools" role="radiogroup" aria-label="Tool">
+          <button className={tool === 'select' ? 'on' : ''} title="Select and move (V)" onClick={() => setTool('select')}><Icon name="cursor" size={14} /></button>
+          <button className={tool === 'blade' ? 'on' : ''} title="Blade: click a clip to cut it, shift-click to cut every track (B)" onClick={() => setTool('blade')}><Icon name="scissors" size={14} /></button>
+        </div>
+        <span className="sep" />
         <button className="ghost" onClick={onSplit} title="Split at playhead (S or ⌘B)"><Icon name="scissors" /> Split</button>
         <button className="ghost" disabled={!selection.length} onClick={() => onDelete(false)} title="Delete (⌫)"><Icon name="trash" /> Delete</button>
         <button className="ghost" disabled={!selection.length} onClick={() => onDelete(true)} title="Ripple delete (⇧⌫)">Ripple delete</button>
@@ -302,36 +396,38 @@ export function Timeline({project, frame, seek, selection, setSelection, agents,
               ))}
               <div className="playhead-cap" style={{left: frame * ppf}} />
             </div>
-            <div className="lanes" ref={lanes} style={{height: rowsHeight + 24}} onPointerDown={(e) => e.button === 0 && (setSelection([]), scrub(e))} onContextMenu={laneMenu}>
+            <div
+              className={`lanes ${tool === 'blade' ? 'blade' : ''}`}
+              ref={lanes}
+              style={{height: rowsHeight + 24}}
+              onPointerDown={(e) => e.button === 0 && (setSelection([]), scrub(e))}
+              onPointerMove={(e) => tool === 'blade' && setBladeAt(frameAt(e.clientX))}
+              onPointerLeave={() => setBladeAt(null)}
+              onContextMenu={laneMenu}
+            >
               {rows.map(({track: t, top, height}) => (
                 <div key={t.id} className={`lane ${t.kind} ${dropHint?.track === t.id ? 'drop' : ''} ${t.locked ? 'locked' : ''}`} style={{top, height}} />
               ))}
               {clips.map((c) => {
-                const row = rows.find((r) => r.track.id === c.track);
+                if (c.start + c.duration < winFrom || c.start > winTo) return null;
+                const row = rowOf.get(c.track);
                 if (!row) return null;
-                const workers = focusOf(c.id);
-                const sel = selection.includes(c.id);
-                const thumb = c.type === 'video' && c.src ? `${previewUrl}.cache/thumbs/${c.src.split('/').pop()}.jpg` : c.type === 'image' && c.src ? `${previewUrl}${c.src}` : null;
+                const thumb = (c.type === 'video' || c.type === 'image') && c.src ? `${previewUrl}.cache/thumbs/${c.src.split('/').pop()}.jpg` : undefined;
                 return (
-                  <div
+                  <ClipView
                     key={c.id}
-                    className={`clip ${c.type} ${sel ? 'selected' : ''} ${workers.length ? 'working' : ''} ${row.track.hidden || row.track.muted ? 'dim' : ''}`}
-                    style={{left: c.start * ppf, width: Math.max(4, c.duration * ppf), top: row.top + 3, height: row.height - 6, ['--clip' as any]: TYPE_COLOR[c.type], ['--agent' as any]: workers[0]?.color, backgroundImage: thumb ? `url("${thumb}")` : undefined}}
-                    onPointerDown={(e) => drag(e, c, 'move')}
-                    onDoubleClick={(e) => (e.stopPropagation(), seek(c.start))}
-                    onContextMenu={(e) => clipMenu(e, c)}
-                    title={c.brief ?? c.text ?? c.src ?? c.name}
-                  >
-                    <div className="handle l" onPointerDown={(e) => drag(e, c, 'left')} />
-                    <div className="clip-label">
-                      {c.type !== 'video' && c.type !== 'image' && <Icon name={c.type === 'scene' ? 'sparkles' : c.type === 'text' ? 'type' : 'music'} size={12} />}<b>{c.name ?? c.scene ?? c.text ?? c.src?.split('/').pop()}</b>
-                      <span>{(c.duration / project.fps).toFixed(1)}s</span>
-                    </div>
-                    {(c.type === 'audio' || (c.type === 'video' && project.media.find((m) => m.src === c.src)?.hasAudio)) && c.src && (
-                      <Wave url={`${previewUrl}.cache/waves/${c.src.split('/').pop()}.json`} from={(c.trimBefore ?? 0) / project.fps} seconds={(c.duration * (c.speed ?? 1)) / project.fps} />
-                    )}
-                    <div className="handle r" onPointerDown={(e) => drag(e, c, 'right')} />
-                  </div>
+                    c={c}
+                    top={row.top}
+                    height={row.height}
+                    dim={!!(row.track.hidden || row.track.muted)}
+                    ppf={ppf}
+                    fps={project.fps}
+                    sel={selection.includes(c.id)}
+                    worker={agents.find((a) => a.focus === c.id)?.color}
+                    thumb={thumb}
+                    wave={(c.type === 'audio' || (c.type === 'video' && withAudio.has(c.src!))) && c.src ? `${previewUrl}.cache/waves/${c.src.split('/').pop()}.json` : undefined}
+                    h={h}
+                  />
                 );
               })}
               {/* agent cursors glide to the clip each agent is working on */}
@@ -349,6 +445,8 @@ export function Timeline({project, frame, seek, selection, setSelection, agents,
                 return <GestureCursor key={g.id} g={g} from={at(g.from, a)} to={at(g.to, b)} ghost={g.kind === 'move' ? {w: g.to.duration * ppf, h: b.height - 6, dx: g.to.start * ppf - at(g.to, b).x, dy: b.top + 3 - at(g.to, b).y} : null} />;
               })}
               {dropHint && <div className="drop-line" style={{left: dropHint.frame * ppf}} />}
+              {tool === 'blade' && bladeAt !== null && <div className="blade-line" style={{left: (Math.abs((bladeAt - frame) * ppf) <= 6 ? frame : bladeAt) * ppf}} />}
+              {quick}
               <div className="playhead" style={{left: frame * ppf}} />
             </div>
           </div>
@@ -358,10 +456,33 @@ export function Timeline({project, frame, seek, selection, setSelection, agents,
   );
 }
 
+type ClipHandlers = React.MutableRefObject<{drag: (e: React.PointerEvent, c: Clip, m: 'move' | 'left' | 'right') => void; menu: (e: React.MouseEvent, c: Clip) => void; seek: (f: number) => void; cut: (e: React.MouseEvent, c: Clip) => void}>;
+// One clip on the timeline; re-renders only when its own data, zoom or selection changes (not on every playhead frame).
+const ClipView = memo(function ClipView({c, top, height, dim, ppf, fps, sel, worker, thumb, wave, h}: {c: Clip; top: number; height: number; dim: boolean; ppf: number; fps: number; sel: boolean; worker?: string; thumb?: string; wave?: string; h: ClipHandlers}) {
+  return (
+    <div
+      className={`clip ${c.type} ${sel ? 'selected' : ''} ${worker ? 'working' : ''} ${dim ? 'dim' : ''}`}
+      style={{left: c.start * ppf, width: Math.max(4, c.duration * ppf), top: top + 3, height: height - 6, ['--clip' as any]: TYPE_COLOR[c.type], ['--agent' as any]: worker, backgroundImage: thumb ? `url("${thumb}")` : undefined}}
+      onPointerDown={(e) => h.current.drag(e, c, 'move')}
+      onDoubleClick={(e) => h.current.cut(e, c)}
+      onContextMenu={(e) => h.current.menu(e, c)}
+      title={c.brief ?? c.text ?? c.src ?? c.name}
+    >
+      <div className="handle l" onPointerDown={(e) => h.current.drag(e, c, 'left')} />
+      <div className="clip-label">
+        {c.type !== 'video' && c.type !== 'image' && <Icon name={c.type === 'scene' ? 'sparkles' : c.type === 'text' || c.type === 'captions' ? 'type' : 'music'} size={12} />}<b>{c.name ?? c.scene ?? c.text ?? c.src?.split('/').pop()}</b>
+        <span>{(c.duration / fps).toFixed(1)}s</span>
+      </div>
+      {wave && <Wave url={wave} from={(c.trimBefore ?? 0) / fps} seconds={(c.duration * (c.speed ?? 1)) / fps} />}
+      <div className="handle r" onPointerDown={(e) => h.current.drag(e, c, 'right')} />
+    </div>
+  );
+});
+
 // Peaks are 50 per second of source (core/project.mjs PEAKS_PER_SEC); fetched once per file.
 const PEAKS_PER_SEC = 50;
 const peakCache = new Map<string, Promise<number[]>>();
-function Wave({url, from, seconds}: {url: string; from: number; seconds: number}) {
+const Wave = memo(function Wave({url, from, seconds}: {url: string; from: number; seconds: number}) {
   const [peaks, setPeaks] = React.useState<number[] | null>(null);
   React.useEffect(() => {
     if (!peakCache.has(url)) peakCache.set(url, fetch(url).then((r) => (r.ok ? r.json() : [])).catch(() => []));
@@ -369,16 +490,25 @@ function Wave({url, from, seconds}: {url: string; from: number; seconds: number}
     peakCache.get(url)!.then((p) => live && setPeaks(p));
     return () => void (live = false);
   }, [url]);
-  if (!peaks?.length) return null;
-  const slice = peaks.slice(Math.floor(from * PEAKS_PER_SEC), Math.ceil((from + seconds) * PEAKS_PER_SEC));
+  const slice = useMemo(() => peaks?.slice(Math.floor(from * PEAKS_PER_SEC), Math.ceil((from + seconds) * PEAKS_PER_SEC)) ?? [], [peaks, from, seconds]);
+  // long clips: fold peaks into at most ~1500 bars so the path stays cheap
+  const d = useMemo(() => {
+    const step = Math.max(1, Math.ceil(slice.length / 1500));
+    let out = '';
+    for (let i = 0; i < slice.length; i += step) {
+      let v = 0;
+      for (let j = i; j < Math.min(slice.length, i + step); j++) v = Math.max(v, slice[j]);
+      out += `M${i} ${50 - v * 50}V${50 + v * 50}`;
+    }
+    return out;
+  }, [slice]);
   if (!slice.length) return null;
-  const d = slice.map((v, i) => `M${i} ${50 - v * 50}V${50 + v * 50}`).join('');
   return (
     <svg className="wave" viewBox={`0 0 ${slice.length} 100`} preserveAspectRatio="none">
       <path d={d} stroke="#8ce99a" strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
     </svg>
   );
-}
+});
 
 const VERB: Record<Gesture['kind'], string> = {move: 'moving', trim: 'trimming', split: 'splitting', add: 'adding', delete: 'removing', update: 'editing'};
 

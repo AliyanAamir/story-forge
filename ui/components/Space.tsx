@@ -1,14 +1,18 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {Agent, call, CustomAgent, LibraryItem, modelLabel, on, platformOf, saveSettings, Settings, Skill} from '../api';
+import {Agent, agentColor, call, CustomAgent, LibraryItem, modelLabel, on, platformOf, saveSettings, Settings, Skill} from '../api';
 import {Avatar} from './Avatar';
-import {Card, teamOf} from './Roster';
+import {AgentForm} from './AgentPanel';
+import {Card, Member, teamOf} from './Roster';
+import {CrewCard, NewAgentCard} from './CrewCard';
 import {Icon, IconName} from './Icon';
+import {PresetArt} from './PresetArt';
+import {Sentinel, useInfinite} from './Virtual';
 
 type Run = <T>(p: Promise<T>) => Promise<T | undefined>;
 type Toast = (t: string, k?: 'error' | 'info') => void;
 type Export = {project: string; name: string; path: string; modified: number; size: number; seconds: number; width?: number; height?: number; thumb: string | null};
 type Link = {id: string; url: string; platform: string; note: string; createdAt: number; refId: string | null};
-export type SpaceTab = 'videos' | 'inspiration' | 'libraries' | 'skills' | 'agents' | 'actions';
+export type SpaceTab = 'videos' | 'inspiration' | 'libraries' | 'fonts' | 'skills' | 'agents' | 'actions';
 type Action = {at: number; project: string | null; agent: string; agentId?: string; role: string; kind: string; detail?: string; parent?: string; cost?: number};
 
 // Sections are plain and quiet like the rest of the app; colour and characters belong to the agents.
@@ -16,7 +20,8 @@ const TABS: {id: SpaceTab; label: string; icon: IconName; blurb: string}[] = [
   {id: 'videos', label: 'Videos', icon: 'film', blurb: 'Everything you exported'},
   {id: 'inspiration', label: 'Inspiration', icon: 'sparkles', blurb: 'Saved reels and found styles'},
   {id: 'libraries', label: 'Libraries', icon: 'layers', blurb: 'Presets and prompt packs'},
-  {id: 'skills', label: 'Skills', icon: 'type', blurb: 'Playbooks agents read'},
+  {id: 'fonts', label: 'Fonts', icon: 'type', blurb: 'Type agents can use, and your own'},
+  {id: 'skills', label: 'Skills', icon: 'list', blurb: 'Playbooks agents read'},
   {id: 'agents', label: 'Agents', icon: 'sliders', blurb: 'Your team and their rules'},
   {id: 'actions', label: 'Actions', icon: 'history', blurb: 'Everything agents did'},
 ];
@@ -24,28 +29,47 @@ const len = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).p
 const mb = (b: number) => `${(b / 1e6).toFixed(b > 1e8 ? 0 : 1)} MB`;
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
 
+const DESC: Record<SpaceTab, string> = {
+  videos: 'Every video, GIF and audio file you exported, from all projects.',
+  inspiration: 'Reels you saved and the styles Scout turned them into.',
+  libraries: 'Motion prompts agents can build from: presets, prompt-motion and your own styles.',
+  fonts: 'Every font agents can use, grouped by mood. Add your own font files and agents can use them too.',
+  skills: 'Expert playbooks agents read when a task calls for one.',
+  agents: 'Your team. Change models, add house rules, or create a specialist.',
+  actions: 'Every step agents took and every edit you made, across projects.',
+};
+
 // The Space: everything made and collected in Storyforge, across projects.
 export function Space({tab, setTab, run, toast}: {tab: SpaceTab; setTab: (t: SpaceTab) => void; run: Run; toast: Toast}) {
   const [counts, setCounts] = useState<Record<SpaceTab, number> | null>(null);
   useEffect(() => void call<Record<SpaceTab, number>>('space:summary').then(setCounts, () => {}), [tab]);
+  const cur = TABS.find((t) => t.id === tab)!;
   return (
     <div className="launch-col space">
-      <p className="eyebrow">Space</p>
-      <h1>Everything you've made and collected.</h1>
-      <div className="sec-tiles">
+      <header className="sp-hero">
+        <h1>Space</h1>
+        <p className="muted">Everything you've made and collected{counts ? `: ${counts.videos} video${counts.videos === 1 ? '' : 's'}, ${counts.libraries} library entries, ${counts.agents} agents, ${counts.actions.toLocaleString()} actions.` : '.'}</p>
+      </header>
+      <nav className="sp-nav">
         {TABS.map((t) => (
-          <button key={t.id} className={`sec-tile ${tab === t.id ? 'on' : ''}`} onClick={() => setTab(t.id)}>
-            <span className="sec-head"><Icon name={t.icon} size={15} /><b>{t.label}</b><span className="sec-count">{counts?.[t.id] ?? ''}</span></span>
-            <span className="sec-blurb">{t.blurb}</span>
+          <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)} title={t.blurb}>
+            <Icon name={t.icon} size={14} /><span>{t.label}</span>{counts && counts[t.id] !== undefined && <em>{counts[t.id] > 9999 ? `${Math.round(counts[t.id] / 1000)}k` : counts[t.id]}</em>}
           </button>
         ))}
+      </nav>
+      <div className="sp-sec-head">
+        <span className="sp-sec-ico"><Icon name={cur.icon} size={16} /></span>
+        <div><h2>{cur.label}</h2><p className="muted">{DESC[tab]}</p></div>
       </div>
-      {tab === 'videos' && <Videos run={run} />}
-      {tab === 'inspiration' && <Inspiration run={run} toast={toast} />}
-      {tab === 'libraries' && <Libraries run={run} toast={toast} />}
-      {tab === 'skills' && <Skills run={run} toast={toast} />}
-      {tab === 'agents' && <Agents run={run} />}
-      {tab === 'actions' && <Actions />}
+      <div className="sp-body" key={tab}>
+        {tab === 'videos' && <Videos run={run} />}
+        {tab === 'inspiration' && <Inspiration run={run} toast={toast} />}
+        {tab === 'libraries' && <Libraries run={run} toast={toast} />}
+        {tab === 'fonts' && <Fonts run={run} toast={toast} />}
+        {tab === 'skills' && <Skills run={run} toast={toast} />}
+        {tab === 'agents' && <Agents run={run} />}
+        {tab === 'actions' && <Actions />}
+      </div>
     </div>
   );
 }
@@ -53,28 +77,58 @@ export function Space({tab, setTab, run, toast}: {tab: SpaceTab; setTab: (t: Spa
 function Videos({run}: {run: Run}) {
   const [items, setItems] = useState<Export[] | null>(null);
   const [hover, setHover] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const [kind, setKind] = useState<'all' | 'video' | 'gif' | 'audio'>('all');
   useEffect(() => void call<Export[]>('space:exports').then(setItems), []);
+  const kindOf = (n: string) => (/\.gif$/i.test(n) ? 'gif' : /\.(mp3|wav|m4a|aac)$/i.test(n) ? 'audio' : 'video');
+  const shown = (items ?? []).filter((v) => (kind === 'all' || kindOf(v.name) === kind) && (!q || `${v.project} ${v.name}`.toLowerCase().includes(q.toLowerCase())));
+  const page = useInfinite(shown, 36, `${q}|${kind}`);
   if (!items) return <p className="muted">Loading exports…</p>;
   if (!items.length) return <Empty icon="film" title="Nothing exported yet" text="Hit Export in any project and your videos, GIFs and audio land here." />;
+  const total = items.reduce((n, v) => n + v.size, 0);
   return (
-    <div className="proj-grid">
-      {items.map((v) => (
-        <button key={v.path} className="proj-card" onClick={() => run(call('space:open', v.path))} title="Open in your video player" onMouseEnter={() => setHover(v.path)} onMouseLeave={() => setHover(null)}>
-          <div className="proj-thumb" style={v.thumb ? {backgroundImage: `url("${v.thumb}")`} : undefined}>
-            {hover === v.path && /\.(mp4|mov|webm)$/i.test(v.name) && <video src={`file://${encodeURI(v.path)}`} autoPlay muted loop playsInline />}
-            {!v.thumb && /\.(mp3|wav)$/i.test(v.name) && <span className="proj-empty"><Icon name="music" size={22} /></span>}
-            <span className="ext-badge">{v.name.split('.').pop()}</span>
-            <span className="play-badge"><Icon name="play" size={14} /></span>
-            {v.seconds > 0 && <span className="proj-len">{len(v.seconds)}</span>}
-          </div>
-          <div className="proj-meta">
-            <b className="ellipsis">{v.project}</b>
-            <span>{day(v.modified)} · {v.width && v.height ? `${v.width}×${v.height} · ` : ''}{mb(v.size)}</span>
-          </div>
-          <span className="card-actions"><span role="button" className="icon-link" onClick={(e) => (e.stopPropagation(), call('space:reveal', v.path))}><Icon name="folder" size={13} /> Show in Finder</span></span>
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="sp-toolbar">
+        <div className="sp-chips">
+          {(['all', 'video', 'gif', 'audio'] as const).map((k) => {
+            const n = k === 'all' ? items.length : items.filter((v) => kindOf(v.name) === k).length;
+            return <button key={k} className={kind === k ? 'on' : ''} disabled={!n} onClick={() => setKind(k)}>{k === 'all' ? 'All' : k === 'gif' ? 'GIFs' : k[0].toUpperCase() + k.slice(1) + 's'} <em>{n}</em></button>;
+          })}
+        </div>
+        <span className="muted small">{mb(total)} on disk</span>
+        <span className="spacer" />
+        <label className="search"><Icon name="search" size={14} /><input placeholder="Search exports" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+      </div>
+      <div className="vid-grid">
+        {page.shown.map((v) => {
+          const portrait = !!(v.width && v.height && v.height > v.width);
+          return (
+            <div key={v.path} className="vid-card" onMouseEnter={() => setHover(v.path)} onMouseLeave={() => setHover(null)}>
+              <div className={`vid-thumb ${portrait ? 'portrait' : ''}`} onClick={() => run(call('space:open', v.path))} title="Open in your video player">
+                {v.thumb && <span className="vid-blur" style={{backgroundImage: `url("${v.thumb}")`}} />}
+                {v.thumb && <img src={v.thumb} alt="" loading="lazy" />}
+                {hover === v.path && /\.(mp4|mov|webm)$/i.test(v.name) && <video src={`file://${encodeURI(v.path)}`} autoPlay muted loop playsInline />}
+                {!v.thumb && <span className="proj-empty"><Icon name={kindOf(v.name) === 'audio' ? 'music' : 'film'} size={22} /></span>}
+                <span className="ext-badge">{v.name.split('.').pop()}</span>
+                {v.seconds > 0 && <span className="proj-len">{len(v.seconds)}</span>}
+                <div className="vid-actions">
+                  <button className="vid-play" title="Play"><Icon name="play" size={16} /></button>
+                </div>
+              </div>
+              <div className="vid-meta">
+                <div className="grow">
+                  <b className="ellipsis">{v.project}</b>
+                  <span>{day(v.modified)}{v.width && v.height ? ` · ${v.width}×${v.height}` : ''} · {mb(v.size)}</span>
+                </div>
+                <button className="icon" title="Show in Finder" onClick={() => call('space:reveal', v.path)}><Icon name="folder" size={14} /></button>
+              </div>
+            </div>
+          );
+        })}
+        {!shown.length && <p className="muted">Nothing matches.</p>}
+      </div>
+      {page.sentinel}
+    </>
   );
 }
 
@@ -174,6 +228,7 @@ function Libraries({run, toast}: {run: Run; toast: Toast}) {
   }, []);
   const counts = useMemo(() => ({preset: items.filter((i) => i.source === 'preset').length, 'prompt-motion': items.filter((i) => i.source === 'prompt-motion').length, reference: items.filter((i) => i.source === 'reference').length}), [items]);
   const shown = items.filter((i) => (source === 'all' || i.source === source) && (!q || `${i.title} ${i.categories.join(' ')} ${i.creator ?? ''}`.toLowerCase().includes(q.toLowerCase())));
+  const libPage = useInfinite(shown, 60, `${q}|${source}`);
   const doSync = async () => {
     setSync({done: 0, total: 0});
     const n = await run(call<number>('library:sync'));
@@ -187,19 +242,19 @@ function Libraries({run, toast}: {run: Run; toast: Toast}) {
   return (
     <>
       <div className="lib-packs">
-        <Pack title="Storyforge presets" note="Ships with the app" count={counts.preset} on={source === 'preset'} onClick={() => setSource(source === 'preset' ? 'all' : 'preset')} />
-        <Pack title="prompt-motion.com" note={counts['prompt-motion'] ? 'Synced to this Mac' : 'Not synced yet'} count={counts['prompt-motion']} on={source === 'prompt-motion'} onClick={() => setSource(source === 'prompt-motion' ? 'all' : 'prompt-motion')}
+        <Pack icon="sparkles" title="Storyforge presets" note="Ships with the app" count={counts.preset} on={source === 'preset'} onClick={() => setSource(source === 'preset' ? 'all' : 'preset')} />
+        <Pack icon="film" title="prompt-motion.com" note={counts['prompt-motion'] ? 'Synced to this Mac' : 'Not synced yet'} count={counts['prompt-motion']} on={source === 'prompt-motion'} onClick={() => setSource(source === 'prompt-motion' ? 'all' : 'prompt-motion')}
           action={<button className="ghost small" disabled={!!sync} onClick={(e) => (e.stopPropagation(), doSync())}><Icon name="retry" size={13} /> {sync ? `Syncing ${sync.done}/${sync.total || '…'}` : counts['prompt-motion'] ? 'Re-sync' : 'Sync now'}</button>} />
-        <Pack title="My styles" note="Written by Scout" count={counts.reference} on={source === 'reference'} onClick={() => setSource(source === 'reference' ? 'all' : 'reference')} />
+        <Pack icon="image" title="My styles" note="Written by Scout" count={counts.reference} on={source === 'reference'} onClick={() => setSource(source === 'reference' ? 'all' : 'reference')} />
       </div>
-      <div className="launch-head">
-        <h2>{source === 'all' ? 'All entries' : source === 'preset' ? 'Presets' : source === 'reference' ? 'My styles' : 'prompt-motion'}</h2>
-        <span className="muted">{shown.length}</span>
+      <div className="sp-toolbar">
+        <b>{source === 'all' ? 'All entries' : source === 'preset' ? 'Presets' : source === 'reference' ? 'My styles' : 'prompt-motion'}</b>
+        <span className="muted small">{shown.length}</span>
         <span className="spacer" />
         <label className="search"><Icon name="search" size={14} /><input placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} /></label>
       </div>
       <div className="proj-grid dense">
-        {shown.map((i) => (
+        {libPage.shown.map((i) => (
           <button key={i.id} className="proj-card" onClick={() => setDetail(i)}>
             <LibThumb item={i} />
             <div className="proj-meta">
@@ -209,12 +264,13 @@ function Libraries({run, toast}: {run: Run; toast: Toast}) {
           </button>
         ))}
       </div>
+      {libPage.sentinel}
       <p className="muted tiny">prompt-motion entries belong to their creators. They stay on this Mac with credit links, and are never bundled into the app.</p>
       {detail && (
         <div className="modal" onClick={() => setDetail(null)}>
           <div className="modal-body wide" onClick={(e) => e.stopPropagation()}>
             <div className="row"><h2 className="ellipsis">{detail.title}</h2><span className="spacer" /><button className="icon" onClick={() => setDetail(null)}><Icon name="x" size={14} /></button></div>
-            {detail.preview ? <video className="detail-video" src={detail.preview} poster={detail.poster} autoPlay muted loop controls /> : detail.poster && <img className="detail-video" src={detail.poster} alt="" />}
+            {detail.preview ? <video className="detail-video" src={detail.preview} poster={detail.poster} autoPlay muted loop controls /> : detail.poster && <img loading="lazy" className="detail-video" src={detail.poster} alt="" />}
             {detail.credit && <a onClick={() => call('open:external', detail.credit!)}>By {detail.creator ?? 'creator'} on prompt-motion.com</a>}
             {detail.prompt && <pre className="prompt-text">{detail.prompt}</pre>}
             {detail.kind === 'skill' && detail.skill?.repo && (
@@ -228,8 +284,9 @@ function Libraries({run, toast}: {run: Run; toast: Toast}) {
   );
 }
 
-const Pack = ({title, note, count, on, onClick, action}: {title: string; note: string; count: number; on: boolean; onClick: () => void; action?: React.ReactNode}) => (
+const Pack = ({title, note, count, on, onClick, action, icon = 'layers'}: {title: string; note: string; count: number; on: boolean; onClick: () => void; action?: React.ReactNode; icon?: IconName}) => (
   <div className={`pack ${on ? 'on' : ''}`} onClick={onClick} role="button">
+    <span className="pack-ico"><Icon name={icon} size={16} /></span>
     <div><b>{title}</b><span className="muted small">{note}</span></div>
     <span className="pack-count">{count}</span>
     {action}
@@ -241,10 +298,54 @@ export function LibThumb({item: i}: {item: LibraryItem}) {
   const [hover, setHover] = useState(false);
   return (
     <div className="proj-thumb" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
-      {i.thumb || i.poster ? <img src={i.thumb ?? i.poster} alt="" loading="lazy" /> : <span className="proj-empty"><span>{i.categories[0] ?? i.kind}</span></span>}
+      {i.thumb || i.poster ? <img src={i.thumb ?? i.poster} alt="" loading="lazy" /> : <PresetArt item={i} size={34} />}
       {hover && i.preview && <video src={i.preview} autoPlay muted loop playsInline />}
       {i.palette && <span className="swatches">{i.palette.slice(0, 6).map((c) => <i key={c} style={{background: c}} />)}</span>}
     </div>
+  );
+}
+
+type UserFont = {name: string; file: string; size: number; preview: string | null};
+// Fonts: the curated set by mood, and the user's own files (TTF, OTF, WOFF), previewed in their own type.
+function Fonts({run, toast}: {run: Run; toast: Toast}) {
+  const [data, setData] = useState<{groups: Record<string, string[]>; user: UserFont[]} | null>(null);
+  const [sample, setSample] = useState('The quick reel jumps over the lazy feed');
+  const load = () => call<{groups: Record<string, string[]>; user: UserFont[]}>('fonts:list').then(setData, () => {});
+  useEffect(() => void load(), []);
+  // register each user font under its own name so the rows can show it
+  useEffect(() => {
+    for (const f of data?.user ?? []) if (f.preview) new FontFace(`sf-${f.file}`, `url(${f.preview})`).load().then((ff) => document.fonts.add(ff), () => {});
+  }, [data]);
+  const add = async () => {
+    const names = await run(call<string[]>('fonts:add'));
+    if (names?.length) (toast(`Added ${names.join(', ')}. Agents can use ${names.length === 1 ? 'it' : 'them'} now.`, 'info'), load());
+  };
+  return (
+    <>
+      <p className="sp-note"><Icon name="type" size={13} /> Agents pick type by the mood of the video from these groups. Fonts you add work in every project: in titles, captions and motion graphics. Check a font's licence before using it commercially.</p>
+      <div className="space-add">
+        <input value={sample} onChange={(e) => setSample(e.target.value)} placeholder="Preview text" />
+        <button className="primary" onClick={add}><Icon name="plus" /> Add font files</button>
+      </div>
+      <h3 className="font-h">Your fonts</h3>
+      {data?.user.length ? (
+        <div className="font-list">
+          {data.user.map((f) => (
+            <div key={f.file} className="font-row">
+              <div className="font-meta"><b>{f.name}</b><span className="muted small">{f.file} · {(f.size / 1024).toFixed(0)} KB</span></div>
+              <span className="font-sample" style={{fontFamily: `"sf-${f.file}"`}}>{sample}</span>
+              <button className="icon" title="Remove" onClick={async () => (await run(call('fonts:remove', f.file)), load())}><Icon name="trash" size={14} /></button>
+            </div>
+          ))}
+        </div>
+      ) : <p className="muted small">None yet. Add TTF, OTF or WOFF files (for example from Fontshare or Google Fonts).</p>}
+      {data && Object.entries(data.groups).map(([g, list]) => (
+        <div key={g} className="font-group">
+          <h3 className="font-h">{g}</h3>
+          <div className="font-chips">{list.map((f) => <span key={f}>{f}</span>)}</div>
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -262,19 +363,21 @@ function Skills({run, toast}: {run: Run; toast: Toast}) {
   };
   return (
     <>
-      <p className="muted">Skills are expert playbooks agents read when a task calls for them. Storyforge ships with its own; add any Claude skill from GitHub or a folder with a SKILL.md. Only add skills you trust: agents follow them.</p>
+      <p className="sp-note"><Icon name="lock" size={13} /> Storyforge ships with its own skills. Add any Claude skill from GitHub or a folder with a SKILL.md. Only add skills you trust: agents follow them.</p>
       <div className="space-add">
         <input placeholder="https://github.com/owner/repo or a /tree/main/skills/name link" value={repo} onChange={(e) => setRepo(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && repo.trim() && add(call('skills:add-repo', repo.trim()))} />
         <button className="primary" disabled={!repo.trim() || busy} onClick={() => add(call('skills:add-repo', repo.trim()))}><Icon name="download" /> {busy ? 'Installing…' : 'Install'}</button>
         <button className="ghost" disabled={busy} onClick={() => add(call('skills:add-folder'))}><Icon name="folder" /> Folder</button>
       </div>
       <div className="skill-list">
-        {skills.map((k) => (
+        {[...skills].sort((a, b) => Number(!!b.roles?.length) - Number(!!a.roles?.length)).map((k) => (
           <div key={k.id} className={`skill-row ${k.enabled ? '' : 'off'}`}>
-            <label className="switch" title={k.enabled ? 'On for all agents' : 'Off'}><input type="checkbox" checked={k.enabled} onChange={async (e) => (await run(call('skills:toggle', k.id, e.target.checked)), load())} /><i /></label>
+            <label className="switch" title={k.enabled ? (k.roles?.includes('all') ? 'On for every agent' : k.roles?.length ? `On for: ${k.roles.join(', ')}` : 'On, but no agent is offered it') : 'Off'}><input type="checkbox" checked={k.enabled} onChange={async (e) => (await run(call('skills:toggle', k.id, e.target.checked)), load())} /><i /></label>
+            <span className="skill-ico"><Icon name={k.builtin ? 'sparkles' : 'download'} size={14} /></span>
             <div className="skill-text">
               <b>{k.name}</b> {k.builtin ? <span className="tag-soft">Built in</span> : <span className="tag-soft">Added</span>}
               <span className="muted small">{k.description}</span>
+              <span className="skill-roles">{k.roles?.includes('all') ? <em>Every agent</em> : k.roles?.length ? k.roles.map((r) => <em key={r} style={{['--c' as any]: agentColor(r)}}>{r}</em>) : <em className="none" title="Built for a pipeline Storyforge doesn't use (HyperFrames HTML video, GSAP, project setup), so no agent loads it and it costs nothing">Not used by agents</em>}</span>
             </div>
             {!k.builtin && <button className="icon" title="Remove" onClick={async () => (await run(call('skills:remove', k.id)), load())}><Icon name="trash" size={14} /></button>}
           </div>
@@ -287,7 +390,7 @@ function Skills({run, toast}: {run: Run; toast: Toast}) {
 function Agents({run}: {run: Run}) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const [creating, setCreating] = useState<CustomAgent | null>(null);
+  const [form, setForm] = useState<CustomAgent | 'new' | null>(null);
   const load = () => call<Settings>('settings:get').then(setSettings);
   useEffect(() => {
     load();
@@ -297,47 +400,54 @@ function Agents({run}: {run: Run}) {
   if (!settings) return null;
   const team = teamOf(settings);
   const member = team.find((m) => m.key === open);
-  const save = async () => {
-    if (creating && (await run(call('agents:save', creating)))) (setCreating(null), window.dispatchEvent(new Event('vs-settings')));
+  const groups: {title: string; blurb: string; keys: string[]}[] = [
+    {title: 'Core team', blurb: 'Call them from the agent box', keys: ['orchestrator', 'director', 'editor', 'scout']},
+    {title: 'Music team', blurb: 'The Director sends them the soundtrack', keys: ['music', 'soundtrack']},
+    {title: 'Behind the scenes', blurb: 'Started by the others when needed', keys: ['builder', 'reviewer', 'specialist']},
+  ];
+  const mine = team.filter((m) => m.custom);
+  const card = (m: Member) => {
+    const custom = m.custom ? settings.customAgents.find((a) => a.name === m.name) : undefined;
+    return <CrewCard key={m.key} member={m} model={custom ? custom.model : settings.models[m.role]} capabilities={custom?.capabilities} rules={!m.custom && !!settings.rules?.[m.role]} onOpen={() => setOpen(m.key)} onEdit={custom ? () => setForm(custom) : undefined} />;
   };
   return (
     <>
-      <p className="muted">Your team. Click anyone to change their model or give them house rules. In a project, call them with @name.</p>
-      <div className="crew">
-        {team.map((m) => {
-          const model = m.custom ? settings.customAgents.find((a) => a.name === m.name)?.model : settings.models[m.role];
-          const rules = m.custom ? '' : settings.rules?.[m.role];
-          return (
-            <button key={m.key} className="crew-card" style={{['--c' as any]: m.color}} onClick={() => setOpen(m.key)}>
-              <div className="crew-stage"><Avatar agent={{name: m.name, role: m.role, color: m.color, status: 'running'}} size={88} /></div>
-              <b>{m.custom ? `@${m.name}` : m.name}</b>
-              <span className="crew-handle">{m.custom ? 'your agent' : m.invocable ? `@${m.role}` : m.role === 'specialist' ? 'made on the fly' : 'works inside Generate'}</span>
-              <p>{m.desc}</p>
-              <span className="row crew-foot"><span className="pill">{model ? modelLabel(model) : ''}</span>{rules && <span className="pill rules">has your rules</span>}</span>
-            </button>
-          );
-        })}
-        <button className="crew-card new" onClick={() => setCreating({name: '', instructions: '', model: settings.models.editor})}>
-          <div className="crew-stage"><Icon name="plus" size={30} /></div>
-          <b>New agent</b>
-          <p>A specialist with its own brief: captions, colour, pacing, brand rules…</p>
-        </button>
-      </div>
+      {groups.map((g) => (
+        <section key={g.title} className="cc-group">
+          <h3>{g.title}<span>{g.blurb}</span></h3>
+          <div className="cc-grid">{g.keys.map((k) => team.find((m) => m.key === k)).filter((m): m is Member => !!m).map(card)}</div>
+        </section>
+      ))}
+      <section className="cc-group">
+        <h3>Your agents<span>{mine.length ? `${mine.length} saved, available in every project` : 'Make your own specialists'}</span></h3>
+        <div className="cc-grid">
+          {mine.map(card)}
+          <NewAgentCard onClick={() => setForm('new')} />
+        </div>
+      </section>
       {member && (
         <div className="modal" onClick={() => setOpen(null)}>
           <div onClick={(e) => e.stopPropagation()}><Card inline member={member} busy={[]} settings={settings} run={run} onClose={() => setOpen(null)} /></div>
         </div>
       )}
-      {creating && (
-        <div className="modal" onClick={() => setCreating(null)}>
-          <div className="modal-body" onClick={(e) => e.stopPropagation()}>
-            <div className="row"><h2>New agent</h2><span className="spacer" /><button className="icon" onClick={() => setCreating(null)}><Icon name="x" size={14} /></button></div>
-            <label className="field col"><span>Name</span><input autoFocus value={creating.name} placeholder="captioner" onChange={(e) => setCreating({...creating, name: e.target.value.replace(/[^\w-]/g, '')})} /></label>
-            <label className="field col"><span>What it does</span><textarea rows={7} value={creating.instructions} onChange={(e) => setCreating({...creating, instructions: e.target.value})} /></label>
-            <label className="field"><span>Model</span><select value={creating.model} onChange={(e) => setCreating({...creating, model: e.target.value})}>{settings.available.map((m) => <option key={m} value={m}>{modelLabel(m)}</option>)}</select></label>
-            <div className="row"><span className="spacer" /><button className="ghost" onClick={() => setCreating(null)}>Cancel</button><button className="primary" disabled={!creating.name || !creating.instructions.trim()} onClick={save}>Create</button></div>
-          </div>
-        </div>
+      {form && (
+        <AgentForm
+          key={form === 'new' ? 'new' : form.name}
+          initial={form === 'new' ? '' : form.name}
+          instructionsInit={form === 'new' ? '' : form.instructions}
+          capsInit={form === 'new' ? undefined : form.capabilities}
+          title={form === 'new' ? 'New agent' : `Edit @${form.name}`}
+          note={form === 'new' ? undefined : 'Changes apply everywhere this agent is used: every project, pipeline and the @ box.'}
+          models={settings.available}
+          defaultModel={form === 'new' ? settings.models.editor : form.model}
+          run={run}
+          onClose={async (name) => {
+            const was = form === 'new' ? null : form.name;
+            setForm(null);
+            if (name && was && was !== name) await call('agents:delete', was).catch(() => {});
+            if (name) window.dispatchEvent(new Event('vs-settings'));
+          }}
+        />
       )}
     </>
   );
@@ -359,17 +469,22 @@ const dayLabel = (t: number) => {
   return d.toDateString() === today.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric'});
 };
 
+const KIND_ICON: Record<string, IconName> = {start: 'play', tool: 'sliders', note: 'message', edit: 'scissors', done: 'check', error: 'x', export: 'download', restore: 'history'};
+
 // The action directory: every step agents took (and your own edits), newest first, across projects.
 function Actions() {
   const [items, setItems] = useState<Action[] | null>(null);
   const [facets, setFacets] = useState<{projects: string[]; agents: string[]}>({projects: [], agents: []});
   const [filter, setFilter] = useState({project: '', agent: '', kind: '', q: ''});
   const [more, setMore] = useState(true);
-  const load = (before?: number) =>
-    call<Action[]>('space:actions', {...filter, before}).then((l) => {
+  const [paging, setPaging] = useState(false);
+  const load = (before?: number) => {
+    if (before) setPaging(true);
+    return call<Action[]>('space:actions', {...filter, before}).then((l) => {
       setItems((cur) => (before && cur ? [...cur, ...l] : l));
       setMore(l.length >= 300);
-    });
+    }).finally(() => setPaging(false));
+  };
   useEffect(() => void call('space:action-facets').then(setFacets), []);
   useEffect(() => {
     const t = setTimeout(() => load(), filter.q ? 250 : 0);
@@ -384,36 +499,126 @@ function Actions() {
     }
     return g;
   }, [items]);
+  const stats = useMemo(() => {
+    const l = items ?? [];
+    const agents = l.filter((a) => a.role !== 'user');
+    const runs = l.filter((a) => a.kind === 'done' || a.kind === 'error');
+    // busiest agents and the last 14 days of activity (failures stacked on top)
+    const by = new Map<string, {n: number; role: string}>();
+    for (const a of agents) by.set(a.agent, {n: (by.get(a.agent)?.n ?? 0) + 1, role: a.role});
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const days = Array.from({length: 14}, (_, i) => ({t: start.getTime() - (13 - i) * 864e5, n: 0, bad: 0}));
+    for (const a of l) {
+      const d = days.find((x) => a.at >= x.t && a.at < x.t + 864e5);
+      if (d) (d.n++, a.kind === 'error' && d.bad++);
+    }
+    return {
+      agents: by.size,
+      edits: l.filter((a) => a.kind === 'edit').length,
+      errors: l.filter((a) => a.kind === 'error').length,
+      success: runs.length ? Math.round((runs.filter((a) => a.kind === 'done').length / runs.length) * 100) : null,
+      cost: l.reduce((n, a) => n + (a.cost ?? 0), 0),
+      top: [...by].sort((a, b) => b[1].n - a[1].n).slice(0, 5),
+      days,
+      kinds: l.reduce((m, a) => ((m[a.kind] = (m[a.kind] ?? 0) + 1), m), {} as Record<string, number>),
+    };
+  }, [items]);
   const set = (k: keyof typeof filter) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setFilter({...filter, [k]: e.target.value});
+  const any = filter.project || filter.agent || filter.kind || filter.q;
+  const peak = Math.max(1, ...stats.days.map((d) => d.n));
+  const topMax = Math.max(1, ...stats.top.map(([, v]) => v.n));
+  const colorOf = (a: {agent: string; role: string}) => (a.role === 'user' ? '#8d8d95' : agentColor(a.agent.replace(/\s.*$/, '')));
+  const tiles: {icon: IconName; value: string; label: string; tone?: 'bad' | 'ok'}[] = [
+    {icon: 'history', value: `${(items?.length ?? 0).toLocaleString()}${more ? '+' : ''}`, label: 'Actions loaded'},
+    {icon: 'smile', value: String(stats.agents), label: 'Agents active'},
+    {icon: 'scissors', value: stats.edits.toLocaleString(), label: 'Timeline edits'},
+    {icon: stats.errors ? 'x' : 'check', value: stats.success === null ? '—' : `${stats.success}%`, label: stats.errors ? `Success · ${stats.errors} failed` : 'Success rate', tone: stats.success !== null && stats.success < 80 ? 'bad' : stats.success !== null ? 'ok' : undefined},
+    {icon: 'chart', value: stats.cost ? `$${stats.cost.toFixed(2)}` : '—', label: 'Equivalent cost'},
+  ];
   return (
-    <>
-      <p className="muted">A log of every action: which agent started, what it looked at, every timeline change, what it said, and how it finished. Kept on this Mac across all projects.</p>
-      <div className="launch-head act-filters">
-        <select value={filter.project} onChange={set('project')}><option value="">All projects</option>{facets.projects.map((p) => <option key={p}>{p}</option>)}</select>
-        <select value={filter.agent} onChange={set('agent')}><option value="">All agents</option>{facets.agents.map((p) => <option key={p}>{p}</option>)}</select>
-        <select value={filter.kind} onChange={set('kind')}><option value="">All actions</option>{Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <span className="spacer" />
-        <label className="search"><Icon name="search" size={14} /><input placeholder="Search actions" value={filter.q} onChange={set('q')} /></label>
+    <div className="acts">
+      <div className="acts-tiles">
+        {tiles.map((t) => (
+          <div key={t.label} className={`acts-tile ${t.tone ?? ''}`}>
+            <span className="acts-tile-ico"><Icon name={t.icon} size={14} /></span>
+            <b>{t.value}</b>
+            <span>{t.label}</span>
+          </div>
+        ))}
       </div>
-      {items === null ? <p className="muted">Loading…</p> : !items.length ? <Empty icon="history" title="No actions yet" text="When agents work in a project, every step they take shows up here." /> : (
-        <div className="act-log">
-          {groups.map(([d, list]) => (
-            <section key={d}>
-              <h3 className="space-h">{d}</h3>
-              {list.map((a, i) => (
-                <div key={`${a.at}-${i}`} className={`act-row k-${a.kind}`}>
-                  <span className="act-time">{clock(a.at)}</span>
-                  <span className="act-who" title={a.role}>{a.agent}{a.parent && <em> via {a.parent}</em>}</span>
-                  <span className="act-kind">{KIND[a.kind] ?? a.kind}</span>
-                  <span className="act-detail" title={a.detail}>{a.detail}</span>
-                  <span className="act-proj">{a.project ?? 'Space'}</span>
+
+      {!!items?.length && (
+        <div className="acts-overview">
+          <div className="acts-card">
+            <div className="acts-card-head"><b>Activity</b><span>last 14 days</span></div>
+            <div className="acts-chart">
+              {stats.days.map((d) => (
+                <div key={d.t} className="acts-bar" title={`${new Date(d.t).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})}: ${d.n} action${d.n === 1 ? '' : 's'}${d.bad ? `, ${d.bad} failed` : ''}`}>
+                  <span className="acts-bar-col" style={{height: `${(d.n / peak) * 100}%`}}>
+                    {d.bad > 0 && <i style={{height: `${(d.bad / d.n) * 100}%`}} />}
+                  </span>
+                  <em>{new Date(d.t).toLocaleDateString(undefined, {weekday: 'narrow'})}</em>
                 </div>
               ))}
-            </section>
-          ))}
-          {more && <button className="ghost" onClick={() => load(items.at(-1)?.at)}>Load older</button>}
+            </div>
+          </div>
+          <div className="acts-card">
+            <div className="acts-card-head"><b>Busiest agents</b><span>by actions</span></div>
+            <div className="acts-top">
+              {stats.top.map(([name, v]) => (
+                <button key={name} className={`acts-top-row ${filter.agent === name ? 'on' : ''}`} style={{['--c' as any]: colorOf({agent: name, role: v.role})}} onClick={() => setFilter({...filter, agent: filter.agent === name ? '' : name})} title={`Show only ${name}`}>
+                  <Avatar agent={{name: name.replace(/\s.*$/, ''), role: v.role as Agent['role'], color: colorOf({agent: name, role: v.role}), status: 'done'}} size={22} />
+                  <span className="acts-top-name">{name}</span>
+                  <span className="acts-top-bar"><i style={{width: `${(v.n / topMax) * 100}%`}} /></span>
+                  <em>{v.n}</em>
+                </button>
+              ))}
+              {!stats.top.length && <p className="muted small">Only your own edits so far.</p>}
+            </div>
+          </div>
         </div>
       )}
-    </>
+
+      <div className="acts-filters">
+        <label className="acts-search"><Icon name="search" size={14} /><input placeholder="Search what agents did" value={filter.q} onChange={set('q')} />{filter.q && <button className="icon" onClick={() => setFilter({...filter, q: ''})}><Icon name="x" size={12} /></button>}</label>
+        <select value={filter.project} onChange={set('project')}><option value="">All projects</option>{facets.projects.map((p) => <option key={p}>{p}</option>)}</select>
+        <select value={filter.agent} onChange={set('agent')}><option value="">All agents</option>{facets.agents.map((p) => <option key={p}>{p}</option>)}</select>
+        {any && <button className="ghost small acts-clear" onClick={() => setFilter({project: '', agent: '', kind: '', q: ''})}><Icon name="x" size={12} /> Clear</button>}
+      </div>
+      <div className="acts-chips">
+        <button className={!filter.kind ? 'on' : ''} onClick={() => setFilter({...filter, kind: ''})}>All</button>
+        {Object.entries(KIND).map(([k, v]) => (
+          <button key={k} className={`k-${k} ${filter.kind === k ? 'on' : ''}`} onClick={() => setFilter({...filter, kind: filter.kind === k ? '' : k})}>
+            <Icon name={KIND_ICON[k] ?? 'chevronRight'} size={11} />{v}{!filter.kind && stats.kinds[k] ? <em>{stats.kinds[k]}</em> : null}
+          </button>
+        ))}
+      </div>
+
+      {items === null ? <p className="muted">Loading…</p> : !items.length ? <Empty icon="history" title={any ? 'Nothing matches' : 'No actions yet'} text={any ? 'Try another filter.' : 'When agents work in a project, every step they take shows up here.'} /> : (
+        <div className="acts-log">
+          {groups.map(([d, list]) => (
+            <section key={d}>
+              <h3 className="acts-day"><span>{d}</span><em>{list.length} action{list.length === 1 ? '' : 's'}</em></h3>
+              <div className="acts-list">
+                {list.map((a, i) => (
+                  <div key={`${a.at}-${i}`} className={`acts-row k-${a.kind}`} style={{['--c' as any]: colorOf(a)}}>
+                    <span className="acts-time">{clock(a.at)}</span>
+                    <span className="acts-who" title={a.role}>
+                      <span className="acts-badge">{a.role === 'user' ? <Icon name="cursor" size={10} /> : a.agent.slice(0, 1).toUpperCase()}</span>
+                      <span className="acts-who-name">{a.agent}{a.parent && <em> via {a.parent}</em>}</span>
+                    </span>
+                    <span className="acts-kind"><Icon name={KIND_ICON[a.kind] ?? 'chevronRight'} size={11} />{KIND[a.kind] ?? a.kind}</span>
+                    <span className="acts-detail" title={a.detail}>{a.detail}</span>
+                    <span className="acts-proj" title={a.project ?? 'Space'}>{a.project ?? 'Space'}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+          <Sentinel active={more} loading={paging} onVisible={() => load(items.at(-1)?.at)} />
+        </div>
+      )}
+    </div>
   );
 }

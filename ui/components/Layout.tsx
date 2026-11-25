@@ -1,7 +1,7 @@
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 
-export type Layout = {libW: number; agentW: number; bottomH: number; inspH: number; libOpen: boolean; agentOpen: boolean; libSide: 'left' | 'right'};
-const DEFAULT: Layout = {libW: 300, agentW: 380, bottomH: 330, inspH: 280, libOpen: true, agentOpen: true, libSide: 'left'};
+export type Layout = {libW: number; agentW: number; bottomH: number; inspH: number; libOpen: boolean; agentOpen: boolean; libSide: 'left' | 'right'; agentView: 'sidebar' | 'full'; timelineOpen: boolean};
+const DEFAULT: Layout = {libW: 300, agentW: 380, bottomH: 330, inspH: 280, libOpen: true, agentOpen: true, libSide: 'left', agentView: 'sidebar', timelineOpen: true};
 const KEY = 'vs-layout';
 
 // Panel sizes, docking and collapse state survive restarts.
@@ -14,8 +14,9 @@ export function useLayout() {
     }
   });
   useEffect(() => localStorage.setItem(KEY, JSON.stringify(layout)), [layout]);
-  const set = (patch: Partial<Layout>) => setLayout((l) => ({...l, ...patch}));
-  return [layout, set, () => setLayout(DEFAULT)] as const;
+  const set = useCallback((patch: Partial<Layout>) => setLayout((l) => ({...l, ...patch})), []);
+  const reset = useCallback(() => setLayout(DEFAULT), []);
+  return [layout, set, reset] as const;
 }
 
 // A drag handle on a panel edge. dir: which way the pointer grows the panel; axis x or y.

@@ -1,0 +1,738 @@
+{
+ "whoosh": [
+  {
+   "file": "whoosh/1.mp3",
+   "dur": 2.01,
+   "peak": 0.21,
+   "title": "Deep Whoosh #1",
+   "creator": "Kinoton",
+   "source": "https://freesound.org/people/Kinoton/sounds/351256",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "whoosh/2.mp3",
+   "dur": 0.5,
+   "peak": 0.06,
+   "title": "Swosh swoosh whoosh air sound, free, high quality",
+   "creator": "qubodup",
+   "source": "https://freesound.org/people/qubodup/sounds/60026",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "whoosh/3.mp3",
+   "dur": 0.44,
+   "peak": 0.05,
+   "title": "Swipe Whoosh",
+   "creator": "qubodup",
+   "source": "https://freesound.org/people/qubodup/sounds/60007",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "whoosh/4.mp3",
+   "dur": 0.55,
+   "peak": 0.39,
+   "title": "Backwards Whoosh",
+   "creator": "SlavicMagic",
+   "source": "https://freesound.org/people/SlavicMagic/sounds/446010",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "whoosh/5.mp3",
+   "dur": 1.22,
+   "peak": 0.21,
+   "title": "Little Whoosh 3",
+   "creator": "ch_ase",
+   "source": "https://freesound.org/people/ch_ase/sounds/423798",
+   "license": "CC0 1.0"
+  }
+ ],
+ "swish": [
+  {
+   "file": "swish/1.mp3",
+   "dur": 0.34,
+   "peak": 0.04,
+   "title": "swosh-08.flac - 'stick cutting air'",
+   "creator": "qubodup",
+   "source": "https://freesound.org/people/qubodup/sounds/59995",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "swish/2.mp3",
+   "dur": 0.38,
+   "peak": 0.06,
+   "title": "Fast Sword Swing Sound",
+   "creator": "qubodup",
+   "source": "https://freesound.org/people/qubodup/sounds/60004",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "swish/3.mp3",
+   "dur": 0.18,
+   "peak": 0.05,
+   "title": "swoosh.wav",
+   "creator": "vacuumfan7072",
+   "source": "https://freesound.org/people/vacuumfan7072/sounds/264591",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "swish/4.mp3",
+   "dur": 0.27,
+   "peak": 0.03,
+   "title": "Fast whoosh, bamboo swoosh through air, version 2",
+   "creator": "zapsplat.com",
+   "source": "https://freesound.org/people/zapsplat.com/sounds/719637",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "swish/5.mp3",
+   "dur": 0.15,
+   "peak": 0.01,
+   "title": "Quick Swish",
+   "creator": "deleted_user_6479820",
+   "source": "https://freesound.org/people/deleted_user_6479820/sounds/388004",
+   "license": "CC0 1.0"
+  }
+ ],
+ "impact": [
+  {
+   "file": "impact/1.mp3",
+   "dur": 2.78,
+   "peak": 0,
+   "title": "Cinematic impact.wav",
+   "creator": "Wax_vibe",
+   "source": "https://freesound.org/people/Wax_vibe/sounds/546622",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "impact/2.mp3",
+   "dur": 1.92,
+   "peak": 0.57,
+   "title": "Stinger 3.wav",
+   "creator": "AudioPapkin",
+   "source": "https://freesound.org/people/AudioPapkin/sounds/441342",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "impact/3.mp3",
+   "dur": 1.35,
+   "peak": 0.01,
+   "title": "Impact Hit at soft but big material",
+   "creator": "doudar41",
+   "source": "https://freesound.org/people/doudar41/sounds/728515",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "impact/4.mp3",
+   "dur": 3.1,
+   "peak": 0,
+   "title": "HIT me.mp3",
+   "creator": "Link-Boy",
+   "source": "https://freesound.org/people/Link-Boy/sounds/414834",
+   "license": "CC0 1.0"
+  }
+ ],
+ "boom": [
+  {
+   "file": "boom/1.mp3",
+   "dur": 4.62,
+   "peak": 0.01,
+   "title": "Bright Cinematic Boom (Fast Reverb)",
+   "creator": "cookies+policy",
+   "source": "https://freesound.org/people/cookies+policy/sounds/555245",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "boom/2.mp3",
+   "dur": 3.38,
+   "peak": 0.19,
+   "title": "[Boom SFX] air effect 2",
+   "creator": "waveplaySFX",
+   "source": "https://freesound.org/people/waveplaySFX/sounds/264212",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "boom/3.mp3",
+   "dur": 1.92,
+   "peak": 1.05,
+   "title": "sub bass 5 secondsssss.wav",
+   "creator": "uzerx",
+   "source": "https://freesound.org/people/uzerx/sounds/59541",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "boom/4.mp3",
+   "dur": 1.33,
+   "peak": 0.61,
+   "title": "sub bass 3 secondsssss.wav",
+   "creator": "uzerx",
+   "source": "https://freesound.org/people/uzerx/sounds/59539",
+   "license": "CC0 1.0"
+  }
+ ],
+ "bass-drop": [
+  {
+   "file": "bass-drop/1.mp3",
+   "dur": 3.29,
+   "peak": 0.02,
+   "title": "Bass Drop - Nasty 001",
+   "creator": "GnoteSoundz",
+   "source": "https://freesound.org/people/GnoteSoundz/sounds/169713",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "bass-drop/2.mp3",
+   "dur": 3.91,
+   "peak": 0.01,
+   "title": "Bass Drop",
+   "creator": "qubodup",
+   "source": "https://freesound.org/people/qubodup/sounds/212768",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "bass-drop/3.mp3",
+   "dur": 2.3,
+   "peak": 0.02,
+   "title": "SUB OCEANO C.wav",
+   "creator": "uzerx",
+   "source": "https://freesound.org/people/uzerx/sounds/81147",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "bass-drop/4.mp3",
+   "dur": 2.05,
+   "peak": 0.01,
+   "title": "SUB OCEANO D.wav",
+   "creator": "uzerx",
+   "source": "https://freesound.org/people/uzerx/sounds/81148",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "bass-drop/5.mp3",
+   "dur": 4,
+   "peak": 0,
+   "title": "4 Sec Drop.wav",
+   "creator": "xIceCoffeex",
+   "source": "https://freesound.org/people/xIceCoffeex/sounds/141570",
+   "license": "CC0 1.0"
+  }
+ ],
+ "riser": [
+  {
+   "file": "riser/1.mp3",
+   "dur": 1.8,
+   "peak": 1.78,
+   "title": "Riser",
+   "creator": "Rizzard",
+   "source": "https://freesound.org/people/Rizzard/sounds/561207",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "riser/2.mp3",
+   "dur": 1.43,
+   "peak": 0.79,
+   "title": "Energy Riser",
+   "creator": "magnuswaker",
+   "source": "https://freesound.org/people/magnuswaker/sounds/522095",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "riser/3.mp3",
+   "dur": 4.73,
+   "peak": 0.39,
+   "title": "Riser Hit sfx 046.wav",
+   "creator": "AudioPapkin",
+   "source": "https://freesound.org/people/AudioPapkin/sounds/649933",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "riser/4.mp3",
+   "dur": 3.73,
+   "peak": 0.49,
+   "title": "Riser Hit sfx 044.wav",
+   "creator": "AudioPapkin",
+   "source": "https://freesound.org/people/AudioPapkin/sounds/649826",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "riser/5.mp3",
+   "dur": 1.1,
+   "peak": 0.98,
+   "title": "Energy Riser 3",
+   "creator": "magnuswaker",
+   "source": "https://freesound.org/people/magnuswaker/sounds/531729",
+   "license": "CC0 1.0"
+  }
+ ],
+ "reverse": [
+  {
+   "file": "reverse/1.mp3",
+   "dur": 2.11,
+   "peak": 2.09,
+   "title": "cymbal-reversed-glassy-resonance.wav",
+   "creator": "burnttoys",
+   "source": "https://freesound.org/people/burnttoys/sounds/9523",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "reverse/2.mp3",
+   "dur": 2.33,
+   "peak": 2.3,
+   "title": "Rpeople_RevCrash2.wav",
+   "creator": "rhythmpeople",
+   "source": "https://freesound.org/people/rhythmpeople/sounds/165154",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "reverse/3.mp3",
+   "dur": 1.82,
+   "peak": 1.71,
+   "title": "Reversed Crash Cymbal",
+   "creator": "TheEndOfACycle",
+   "source": "https://freesound.org/people/TheEndOfACycle/sounds/674291",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "reverse/4.mp3",
+   "dur": 1.85,
+   "peak": 1.81,
+   "title": "reverse fx 9.wav",
+   "creator": "neezen.",
+   "source": "https://freesound.org/people/neezen./sounds/503799",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "reverse/5.mp3",
+   "dur": 1.65,
+   "peak": 1.63,
+   "title": "reverse bass.wav",
+   "creator": "neezen.",
+   "source": "https://freesound.org/people/neezen./sounds/503812",
+   "license": "CC0 1.0"
+  }
+ ],
+ "pop": [
+  {
+   "file": "pop/1.mp3",
+   "dur": 0.13,
+   "peak": 0.02,
+   "title": "Pop 2",
+   "creator": "greenvwbeetle",
+   "source": "https://freesound.org/people/greenvwbeetle/sounds/244654",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "pop/2.mp3",
+   "dur": 0.13,
+   "peak": 0,
+   "title": "Pop 5",
+   "creator": "greenvwbeetle",
+   "source": "https://freesound.org/people/greenvwbeetle/sounds/244657",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "pop/3.mp3",
+   "dur": 0.13,
+   "peak": 0.01,
+   "title": "cartoon pop or drip",
+   "creator": "AlaskaRobotics",
+   "source": "https://freesound.org/people/AlaskaRobotics/sounds/221091",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "pop/4.mp3",
+   "dur": 0.36,
+   "peak": 0.01,
+   "title": "Balloon Pop / Christmas cracker / Confetti Cannon",
+   "creator": "Breviceps",
+   "source": "https://freesound.org/people/Breviceps/sounds/458398",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "pop/5.mp3",
+   "dur": 0.06,
+   "peak": 0,
+   "title": "Pop Sound",
+   "creator": "ConarB13",
+   "source": "https://freesound.org/people/ConarB13/sounds/401542",
+   "license": "CC0 1.0"
+  }
+ ],
+ "click": [
+  {
+   "file": "click/1.mp3",
+   "dur": 0.21,
+   "peak": 0,
+   "title": "UI click",
+   "creator": "Ranner",
+   "source": "https://freesound.org/people/Ranner/sounds/488534",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "click/2.mp3",
+   "dur": 0.15,
+   "peak": 0,
+   "title": "SFX UI Button Click",
+   "creator": "suntemple",
+   "source": "https://freesound.org/people/suntemple/sounds/253168",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "click/3.mp3",
+   "dur": 0.22,
+   "peak": 0,
+   "title": "Menu Scroll/ Selection Sound",
+   "creator": "CS279",
+   "source": "https://freesound.org/people/CS279/sounds/200469",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "click/4.mp3",
+   "dur": 0.09,
+   "peak": 0,
+   "title": "Family Friendly Inspect Sound, UI, or In-Game Notification.wav",
+   "creator": "MATRIXXX_",
+   "source": "https://freesound.org/people/MATRIXXX_/sounds/657948",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "click/5.mp3",
+   "dur": 0.11,
+   "peak": 0,
+   "title": "UI Button Click",
+   "creator": "benzix2",
+   "source": "https://freesound.org/people/benzix2/sounds/467951",
+   "license": "CC0 1.0"
+  }
+ ],
+ "tick": [
+  {
+   "file": "tick/1.mp3",
+   "dur": 0.16,
+   "peak": 0.03,
+   "title": "Metal tick 1",
+   "creator": "kubawolanin",
+   "source": "https://freesound.org/people/kubawolanin/sounds/185611",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "tick/2.mp3",
+   "dur": 0.1,
+   "peak": 0.01,
+   "title": "SFX Ambiance: Clock Tick",
+   "creator": "trullilulli",
+   "source": "https://freesound.org/people/trullilulli/sounds/422642",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "tick/3.mp3",
+   "dur": 0.13,
+   "peak": 0.01,
+   "title": "clock-tick-01.flac",
+   "creator": "pbimal",
+   "source": "https://freesound.org/people/pbimal/sounds/534094",
+   "license": "CC0 1.0"
+  }
+ ],
+ "shutter": [
+  {
+   "file": "shutter/1.mp3",
+   "dur": 0.3,
+   "peak": 0.07,
+   "title": "Camera Shutter",
+   "creator": "roachpowder",
+   "source": "https://freesound.org/people/roachpowder/sounds/170229",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "shutter/2.mp3",
+   "dur": 1.17,
+   "peak": 0.61,
+   "title": "Camera Shutter Click",
+   "creator": "Kodack",
+   "source": "https://freesound.org/people/Kodack/sounds/271010",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "shutter/3.mp3",
+   "dur": 0.26,
+   "peak": 0.15,
+   "title": "1/100 second camera shutter",
+   "creator": "FenrirFangs",
+   "source": "https://freesound.org/people/FenrirFangs/sounds/213180",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "shutter/4.mp3",
+   "dur": 0.41,
+   "peak": 0.07,
+   "title": "C220 camera shutter release.wav",
+   "creator": "adeluc4",
+   "source": "https://freesound.org/people/adeluc4/sounds/125318",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "shutter/5.mp3",
+   "dur": 0.58,
+   "peak": 0.4,
+   "title": "Camera shutter analogue film SLR 1/4 01",
+   "creator": "cabled_mess",
+   "source": "https://freesound.org/people/cabled_mess/sounds/338220",
+   "license": "CC0 1.0"
+  }
+ ],
+ "typing": [
+  {
+   "file": "typing/1.mp3",
+   "dur": 3.84,
+   "peak": 3.72,
+   "title": "Keyboard Typing Tapping.wav",
+   "creator": "Psykophobia",
+   "source": "https://freesound.org/people/Psykophobia/sounds/250390",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "typing/2.mp3",
+   "dur": 3.31,
+   "peak": 0.16,
+   "title": "Keyboard Typing 001.wav",
+   "creator": "ristooooo1",
+   "source": "https://freesound.org/people/ristooooo1/sounds/539146",
+   "license": "CC0 1.0"
+  }
+ ],
+ "ding": [
+  {
+   "file": "ding/1.mp3",
+   "dur": 0.53,
+   "peak": 0,
+   "title": "Ding 1",
+   "creator": "greenvwbeetle",
+   "source": "https://freesound.org/people/greenvwbeetle/sounds/241288",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "ding/2.mp3",
+   "dur": 0.68,
+   "peak": 0,
+   "title": "Elevator Ding",
+   "creator": "collierhs_colinlib",
+   "source": "https://freesound.org/people/collierhs_colinlib/sounds/588718",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "ding/3.mp3",
+   "dur": 0.86,
+   "peak": 0,
+   "title": "Ding Effect.wav",
+   "creator": "JulesV4",
+   "source": "https://freesound.org/people/JulesV4/sounds/615949",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "ding/4.mp3",
+   "dur": 1.32,
+   "peak": 0.01,
+   "title": "bell ding 1.wav",
+   "creator": "5ro4",
+   "source": "https://freesound.org/people/5ro4/sounds/611113",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "ding/5.mp3",
+   "dur": 1.41,
+   "peak": 0.02,
+   "title": "Ding dong.wav",
+   "creator": "John Scott",
+   "source": "https://freesound.org/people/John%20Scott/sounds/20553",
+   "license": "CC0 1.0"
+  }
+ ],
+ "sparkle": [
+  {
+   "file": "sparkle/1.mp3",
+   "dur": 2.35,
+   "peak": 0,
+   "title": "Crystal Twinkle",
+   "creator": "LaurenPonder",
+   "source": "https://freesound.org/people/LaurenPonder/sounds/639429",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "sparkle/2.mp3",
+   "dur": 1.27,
+   "peak": 0.37,
+   "title": "Fantasy_ui_Button_3.wav",
+   "creator": "ZenithInfinitiveStudios",
+   "source": "https://freesound.org/people/ZenithInfinitiveStudios/sounds/376745",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "sparkle/3.mp3",
+   "dur": 1.43,
+   "peak": 0.3,
+   "title": "Fantasy_ui_Button_6.wav",
+   "creator": "ZenithInfinitiveStudios",
+   "source": "https://freesound.org/people/ZenithInfinitiveStudios/sounds/376748",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "sparkle/4.mp3",
+   "dur": 2.21,
+   "peak": 0,
+   "title": "Fantasy SFX 003.wav",
+   "creator": "tec_studio",
+   "source": "https://freesound.org/people/tec_studio/sounds/360830",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "sparkle/5.mp3",
+   "dur": 1.02,
+   "peak": 0.11,
+   "title": "Small Bell",
+   "creator": "steffcaffrey",
+   "source": "https://freesound.org/people/steffcaffrey/sounds/452371",
+   "license": "CC0 1.0"
+  }
+ ],
+ "glitch": [
+  {
+   "file": "glitch/1.mp3",
+   "dur": 0.35,
+   "peak": 0.03,
+   "title": "Glitch 01",
+   "creator": "JacksonMiller0",
+   "source": "https://freesound.org/people/JacksonMiller0/sounds/237607",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "glitch/2.mp3",
+   "dur": 1.21,
+   "peak": 0,
+   "title": "VHS Glitch",
+   "creator": "Sassaby",
+   "source": "https://freesound.org/people/Sassaby/sounds/264935",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "glitch/3.mp3",
+   "dur": 1.34,
+   "peak": 0.17,
+   "title": "Glitch Corruption",
+   "creator": "dotY21",
+   "source": "https://freesound.org/people/dotY21/sounds/348585",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "glitch/4.mp3",
+   "dur": 0.33,
+   "peak": 0.01,
+   "title": "glitched sound 1.wav",
+   "creator": "Elnosos",
+   "source": "https://freesound.org/people/Elnosos/sounds/424375",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "glitch/5.mp3",
+   "dur": 1.58,
+   "peak": 0,
+   "title": "Glitch Noise 1 - (Electrical, Transmission, Perturbation...)",
+   "creator": "Flying_Deer_Fx",
+   "source": "https://freesound.org/people/Flying_Deer_Fx/sounds/369145",
+   "license": "CC0 1.0"
+  }
+ ],
+ "scratch": [
+  {
+   "file": "scratch/1.mp3",
+   "dur": 1.15,
+   "peak": 0.01,
+   "title": "Record Scratch #4",
+   "creator": "musicvision31",
+   "source": "https://freesound.org/people/musicvision31/sounds/431777",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "scratch/2.mp3",
+   "dur": 1.25,
+   "peak": 0,
+   "title": "Record Scratch #2",
+   "creator": "musicvision31",
+   "source": "https://freesound.org/people/musicvision31/sounds/431773",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "scratch/3.mp3",
+   "dur": 0.45,
+   "peak": 0.05,
+   "title": "record_scratch.wav",
+   "creator": "ludvique",
+   "source": "https://freesound.org/people/ludvique/sounds/71853",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "scratch/4.mp3",
+   "dur": 1.37,
+   "peak": 0.53,
+   "title": "Scratch1.wav",
+   "creator": "klangkonserve",
+   "source": "https://freesound.org/people/klangkonserve/sounds/205984",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "scratch/5.mp3",
+   "dur": 0.61,
+   "peak": 0.13,
+   "title": "Scratch3.wav",
+   "creator": "klangkonserve",
+   "source": "https://freesound.org/people/klangkonserve/sounds/205982",
+   "license": "CC0 1.0"
+  }
+ ],
+ "swoosh": [
+  {
+   "file": "swoosh/1.mp3",
+   "dur": 0.48,
+   "peak": 0.06,
+   "title": "classic double swwosh .wav",
+   "creator": "martian",
+   "source": "https://freesound.org/people/martian/sounds/19312",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "swoosh/2.mp3",
+   "dur": 0.38,
+   "peak": 0.06,
+   "title": "Fast Sword Swing Sound",
+   "creator": "qubodup",
+   "source": "https://freesound.org/people/qubodup/sounds/60004",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "swoosh/3.mp3",
+   "dur": 0.56,
+   "peak": 0.13,
+   "title": "swosh swinging sword 37.flac",
+   "creator": "qubodup",
+   "source": "https://freesound.org/people/qubodup/sounds/60024",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "swoosh/4.mp3",
+   "dur": 0.52,
+   "peak": 0.06,
+   "title": "Clean fast Swoosh.aiff",
+   "creator": "Danjocross",
+   "source": "https://freesound.org/people/Danjocross/sounds/507466",
+   "license": "CC0 1.0"
+  },
+  {
+   "file": "swoosh/5.mp3",
+   "dur": 0.25,
+   "peak": 0.04,
+   "title": "MXL993_Yarstick_Swoosh_5.wav",
+   "creator": "Wdfourtee",
+   "source": "https://freesound.org/people/Wdfourtee/sounds/192055",
+   "license": "CC0 1.0"
+  }
+ ]
+}

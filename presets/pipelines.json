@@ -1,0 +1,67 @@
+[
+  {
+    "id": "tpl-talking-head",
+    "title": "Talking head → reel",
+    "description": "Raw talking footage in, a captioned, music-backed reel out. Silences go first, then the Editor cuts the story.",
+    "nodes": [
+      {"id": "footage", "type": "media", "x": 60, "y": 60, "data": {"label": "Footage", "slot": true, "srcs": []}},
+      {"id": "brief", "type": "brief", "x": 60, "y": 240, "data": {"label": "What it's about", "slot": true, "text": "A 30-45s vertical reel. Keep the strongest hook first."}},
+      {"id": "silence", "type": "tool", "x": 360, "y": 60, "data": {"label": "Remove silences", "tool": "remove_silences", "options": {"threshold": 0.04}}},
+      {"id": "cut", "type": "editor", "x": 660, "y": 150, "data": {"label": "Cut the story", "prompt": "Cut this footage into a tight reel: hook in the first 2 seconds, clear beginning-middle-end, remove stumbles and repeats. Set the canvas to 1080x1920 if it is not vertical."}},
+      {"id": "check", "type": "approve", "x": 960, "y": 150, "data": {"label": "Check the cut", "prompt": "Watch the cut. Continue to polish it, or type what to change."}},
+      {"id": "smooth", "type": "tool", "x": 1260, "y": 60, "data": {"label": "Smooth cuts", "tool": "smooth_cuts", "options": {"style": "energetic"}}},
+      {"id": "captions", "type": "tool", "x": 1260, "y": 240, "data": {"label": "Captions", "tool": "add_captions", "options": {"style": "pop"}}},
+      {"id": "music", "type": "tool", "x": 1560, "y": 150, "data": {"label": "Music bed", "tool": "compose_music", "options": {"mood": "driving"}}},
+      {"id": "export", "type": "export", "x": 1860, "y": 150, "data": {"label": "Export", "format": "mp4"}}
+    ],
+    "edges": [
+      {"from": "footage", "to": "silence"}, {"from": "silence", "to": "cut"}, {"from": "brief", "to": "cut"},
+      {"from": "cut", "to": "check"}, {"from": "check", "to": "smooth"}, {"from": "check", "to": "captions"},
+      {"from": "smooth", "to": "music"}, {"from": "captions", "to": "music"}, {"from": "music", "to": "export"}
+    ]
+  },
+  {
+    "id": "tpl-motion-ad",
+    "title": "Brief → motion graphics ad",
+    "description": "The Director plans shots from your brief, you approve, Builders make every scene, music goes under it.",
+    "nodes": [
+      {"id": "brief", "type": "brief", "x": 60, "y": 120, "data": {"label": "Brief", "slot": true, "text": "A 15s launch ad for our product: problem, reveal, three benefits, call to action."}},
+      {"id": "style", "type": "style", "x": 60, "y": 300, "data": {"label": "Style (optional)", "title": ""}},
+      {"id": "plan", "type": "director", "x": 360, "y": 120, "data": {"label": "Plan shots", "prompt": "Plan a punchy shot list. Short shots, big type, one idea per shot."}},
+      {"id": "ok", "type": "approve", "x": 660, "y": 120, "data": {"label": "Approve the plan", "prompt": "Happy with this shot list? Continue to build it, or type changes."}},
+      {"id": "build", "type": "build", "x": 960, "y": 120, "data": {"label": "Build scenes"}},
+      {"id": "music", "type": "tool", "x": 1260, "y": 120, "data": {"label": "Music bed", "tool": "compose_music", "options": {"mood": "uplifting"}}},
+      {"id": "export", "type": "export", "x": 1560, "y": 120, "data": {"label": "Export", "format": "mp4"}}
+    ],
+    "edges": [{"from": "brief", "to": "plan"}, {"from": "plan", "to": "ok"}, {"from": "ok", "to": "build"}, {"from": "build", "to": "music"}, {"from": "music", "to": "export"}]
+  },
+  {
+    "id": "tpl-remake-reference",
+    "title": "Remake a reference's style",
+    "description": "Scout studies a reel you like; the Orchestrator makes your video in that style with your footage.",
+    "nodes": [
+      {"id": "ref", "type": "reference", "x": 60, "y": 60, "data": {"label": "Reference reel", "slot": true, "url": ""}},
+      {"id": "footage", "type": "media", "x": 60, "y": 260, "data": {"label": "Your footage", "slot": true, "srcs": []}},
+      {"id": "brief", "type": "brief", "x": 60, "y": 440, "data": {"label": "Goal", "slot": true, "text": "Make my video feel like the reference: same pacing, type and transitions."}},
+      {"id": "scout", "type": "scout", "x": 360, "y": 60, "data": {"label": "Study the style", "prompt": "Focus on pacing, typography and transitions."}},
+      {"id": "make", "type": "orchestrator", "x": 660, "y": 260, "data": {"label": "Make it", "prompt": "Make the video in the studied style using the footage. Watch it and fix it before finishing."}},
+      {"id": "export", "type": "export", "x": 960, "y": 260, "data": {"label": "Export", "format": "mp4"}}
+    ],
+    "edges": [{"from": "ref", "to": "scout"}, {"from": "scout", "to": "make"}, {"from": "footage", "to": "make"}, {"from": "brief", "to": "make"}, {"from": "make", "to": "export"}]
+  },
+  {
+    "id": "tpl-team-intros",
+    "title": "Team intro cards",
+    "description": "One intro card per person over their footage, with a hook researched by a specialist first.",
+    "nodes": [
+      {"id": "footage", "type": "media", "x": 60, "y": 60, "data": {"label": "Footage", "slot": true, "srcs": []}},
+      {"id": "people", "type": "brief", "x": 60, "y": 240, "data": {"label": "People", "slot": true, "text": "[NAME], [ROLE], appears at [SECONDS]s\n[NAME], [ROLE], appears at [SECONDS]s"}},
+      {"id": "hook", "type": "specialist", "x": 360, "y": 150, "data": {"label": "Hook Finder", "name": "Hook Finder", "expertise": "A short-form strategist who knows what makes office and team reels stop the scroll.", "prompt": "Write 3 hook options and a one-line intro line for each person. Return the best hook first.", "capabilities": ["vision"]}},
+      {"id": "cut", "type": "editor", "x": 660, "y": 150, "data": {"label": "Cut + intro cards", "prompt": "Cut the footage into a reel with the best hook first. When each person first appears, freeze for 1.5s, cut them out, and add a name/role card. Keep every card the same design."}},
+      {"id": "captions", "type": "tool", "x": 960, "y": 60, "data": {"label": "Captions", "tool": "add_captions", "options": {"style": "boxed"}}},
+      {"id": "music", "type": "tool", "x": 960, "y": 240, "data": {"label": "Music bed", "tool": "compose_music", "options": {"mood": "uplifting"}}},
+      {"id": "export", "type": "export", "x": 1260, "y": 150, "data": {"label": "Export", "format": "mp4"}}
+    ],
+    "edges": [{"from": "footage", "to": "hook"}, {"from": "people", "to": "hook"}, {"from": "hook", "to": "cut"}, {"from": "footage", "to": "cut"}, {"from": "cut", "to": "captions"}, {"from": "cut", "to": "music"}, {"from": "captions", "to": "export"}, {"from": "music", "to": "export"}]
+  }
+]

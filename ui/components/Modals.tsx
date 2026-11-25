@@ -1,8 +1,11 @@
-import React, {useEffect, useState} from 'react';
+import React, {lazy, Suspense, useEffect, useRef, useState} from 'react';
 import {call, Commit, modelLabel, Role, ROLE_NAME, saveSettings, Settings} from '../api';
 import {ContextMenu, MenuState} from './ContextMenu';
-import {Icon} from './Icon';
-import {Space, SpaceTab} from './Space';
+import {Icon, IconName} from './Icon';
+import type {SpaceTab} from './Space';
+// the Space is only needed on the home screen's Space view: its code loads the first time it opens
+const Space = lazy(() => import('./Space').then((m) => ({default: m.Space})));
+import {useInfinite} from './Virtual';
 
 export type ProjectInfo = {name: string; title: string; modified: number; clips: number; scenes: string[]; seconds: number; thumb: string | null};
 export type OpenIntent = {brief?: string; importMedia?: boolean; files?: string[]};
@@ -21,8 +24,14 @@ export function ProjectPicker({onOpen, run, toast, dragging, droppedPaths}: {onO
   const [auth, setAuth] = useState<{mode: string} | null>(null);
   const [settings, setSettings] = useState(false);
   const [menu, setMenu] = useState<MenuState>(null);
-  const [view, setView] = useState<'home' | 'space'>('home');
-  const [spaceTab, setSpaceTab] = useState<SpaceTab>('videos');
+  // "Models and rules…" in a project's Agents menu lands straight on Space → Agents
+  const [jump] = useState(() => {
+    const t = sessionStorage.getItem('vs-open-space') as SpaceTab | null;
+    sessionStorage.removeItem('vs-open-space');
+    return t;
+  });
+  const [view, setView] = useState<'home' | 'space'>(jump ? 'space' : 'home');
+  const [spaceTab, setSpaceTab] = useState<SpaceTab>(jump ?? 'videos');
   const load = () => call<ProjectInfo[]>('projects:list').then(setProjects);
   useEffect(() => {
     load();
@@ -41,6 +50,7 @@ export function ProjectPicker({onOpen, run, toast, dragging, droppedPaths}: {onO
     setBusy(null);
   };
   const shown = (projects ?? []).filter((p) => !query || `${p.name} ${p.title} ${p.scenes.join(' ')}`.toLowerCase().includes(query.toLowerCase()));
+  const projPage = useInfinite(shown, 24, query);
   const cardMenu = (e: React.MouseEvent, p: ProjectInfo) => {
     e.preventDefault();
     setMenu({x: e.clientX, y: e.clientY, items: [
@@ -69,7 +79,7 @@ export function ProjectPicker({onOpen, run, toast, dragging, droppedPaths}: {onO
       </aside>
 
       <main className="launch-main">
-        {view === 'space' ? <Space tab={spaceTab} setTab={setSpaceTab} run={run} toast={toast} /> : (
+        {view === 'space' ? <Suspense fallback={<div className="launch-col"><i className="spin" /></div>}><Space tab={spaceTab} setTab={setSpaceTab} run={run} toast={toast} /></Suspense> : (
         <div className="launch-col">
           <p className="eyebrow">New video</p>
           <h1>Describe it. The agents plan and build it.</h1>
@@ -98,7 +108,7 @@ export function ProjectPicker({onOpen, run, toast, dragging, droppedPaths}: {onO
           </div>
           {projects && !total && <p className="muted">Nothing here yet. Describe a video above or import footage.</p>}
           <div className="proj-grid">
-            {shown.map((p) => (
+            {projPage.shown.map((p) => (
               <button key={p.name} className="proj-card" disabled={!!busy} onClick={() => open(p.name)} onContextMenu={(e) => cardMenu(e, p)}>
                 <div className="proj-thumb" style={p.thumb ? {backgroundImage: `url("${p.thumb}")`} : undefined}>
                   {!p.thumb && (
@@ -116,6 +126,7 @@ export function ProjectPicker({onOpen, run, toast, dragging, droppedPaths}: {onO
               </button>
             ))}
           </div>
+          {projPage.sentinel}
         </div>
         )}
       </main>
@@ -146,13 +157,15 @@ const MODES = [
 type Mode = (typeof MODES)[number]['id'];
 
 const ROLE_JOB: Record<Role, string> = {
-  orchestrator: 'Runs the job and hands out work',
-  director: 'Plans scenes from your brief',
+  orchestrator: 'Divides the goal into tasks and hands them out',
+  director: 'In charge of the reel: makes the creative calls',
   builder: 'Write each scene',
   reviewer: 'Checks scenes and asks for fixes',
   editor: 'Makes the changes you ask for',
   scout: 'Studies reference videos',
   specialist: 'Experts brought in when needed',
+  music: 'Researches what the soundtrack should be',
+  soundtrack: 'Finds a free licensed track and lays it in',
 };
 
 function CopyCmd({cmd}: {cmd: string}) {
@@ -316,22 +329,154 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
   );
 }
 
-export function HistoryModal({history, onClose, onRestore}: {history: Commit[]; onClose: () => void; onRestore: (sha: string) => void}) {
+type Kind = 'edit' | 'export' | 'restore' | 'autosave' | 'build' | 'other';
+const KINDS: Record<Kind, {label: string; icon: IconName}> = {
+  edit: {label: 'Agent edit', icon: 'sparkles'}, build: {label: 'Build', icon: 'layers'}, export: {label: 'Export', icon: 'download'},
+  restore: {label: 'Restore', icon: 'history'}, autosave: {label: 'Autosave', icon: 'check'}, other: {label: 'Change', icon: 'scissors'},
+};
+const kindOf = (m: string): Kind =>
+  /^(Quit|Autosave|Save)\b/i.test(m) ? 'autosave' : /^Export/i.test(m) ? 'export' : /^Restore/i.test(m) ? 'restore'
+    : /^(Edit|Orchestrate|@)/i.test(m) ? 'edit' : /^(Build|Plan|Scene)/i.test(m) ? 'build' : 'other';
+const titleOf = (m: string) => m.replace(/^(Edit|Orchestrate|Build):\s*/i, '').trim() || m;
+const since = (t: number) => {
+  const s = Math.round((Date.now() - t) / 1000);
+  return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : new Date(t).toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
+};
+const dayOf = (t: number) => {
+  const d = new Date(t), now = new Date(), y = new Date(Date.now() - 864e5);
+  return d.toDateString() === now.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString(undefined, {weekday: 'long', month: 'short', day: 'numeric'});
+};
+const FILE_STATUS: Record<string, string> = {A: 'added', M: 'changed', D: 'removed', R: 'renamed'};
+
+// Version history: grouped by day, filterable, with a details pane (what changed) and a confirmed restore.
+export function HistoryModal({onClose, onRestore}: {history?: Commit[]; onClose: () => void; onRestore: (sha: string) => void}) {
+  const [items, setItems] = useState<Commit[]>([]);
+  const [more, setMore] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [filter, setFilter] = useState<'all' | Kind>('all');
+  const [autos, setAutos] = useState(false);
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState<string | null>(null);
+  const [files, setFiles] = useState<{status: string; file: string}[] | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const sentinel = useRef<HTMLDivElement>(null);
+  const page = async (skip: number) => {
+    setLoading(true);
+    const l = await call<Commit[]>('history', {skip, limit: 60}).catch(() => []);
+    setLoading(false);
+    setItems((cur) => (skip ? [...cur, ...l] : l));
+    setMore(l.length >= 60);
+  };
+  useEffect(() => void page(0), []);
+  // infinite scroll: the next page loads as the end of the list comes into view
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !more || loading) return;
+    const io = new IntersectionObserver(([e]) => e.isIntersecting && page(items.length), {rootMargin: '300px'});
+    io.observe(el);
+    return () => io.disconnect();
+  }, [items.length, more, loading]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+  const current = items[0]?.sha;
+  const shown = items.filter((h) => {
+    const k = kindOf(h.message);
+    return (autos || k !== 'autosave' || h.sha === current) && (filter === 'all' || k === filter) && (!q || h.message.toLowerCase().includes(q.toLowerCase()));
+  });
+  const picked = items.find((h) => h.sha === sel) ?? shown[0];
+  useEffect(() => {
+    setConfirm(false);
+    setFiles(null);
+    if (picked) call<{status: string; file: string}[]>('history:files', picked.sha).then(setFiles, () => setFiles([]));
+  }, [picked?.sha]);
+  const groups: [string, Commit[]][] = [];
+  for (const h of shown) {
+    const d = h.at ? dayOf(h.at) : 'Earlier';
+    if (groups.at(-1)?.[0] !== d) groups.push([d, []]);
+    groups.at(-1)![1].push(h);
+  }
+  const counts = (k: Kind) => items.filter((h) => kindOf(h.message) === k).length;
+  const pk = picked && kindOf(picked.message);
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-body" onClick={(e) => e.stopPropagation()}>
-        <div className="row"><h2>History</h2><span className="spacer" /><button className="icon" onClick={onClose}><Icon name="x" size={14} /></button></div>
-        <p className="muted small">Every agent run, export and restore is saved as a version. Restoring brings back that version's timeline and scenes as a new version, so nothing is lost.</p>
-        <div className="history">
-          {history.map((h, i) => (
-            <div key={h.sha} className="row hist-row">
-              <code>{h.sha}</code>
-              <span className="ellipsis">{h.message}</span>
-              <span className="spacer" />
-              <span className="muted small">{h.when}</span>
-              {i > 0 && <button className="ghost small" onClick={() => onRestore(h.sha)}>Restore</button>}
-            </div>
-          ))}
+      <div className="hist" onClick={(e) => e.stopPropagation()}>
+        <div className="hist-head">
+          <div>
+            <h2>Version history</h2>
+            <span className="muted small">Every agent run, export and restore is a version. Restoring adds a new version, so nothing is lost.</span>
+          </div>
+          <span className="spacer" />
+          <button className="icon" title="Close (Esc)" onClick={onClose}><Icon name="x" size={15} /></button>
+        </div>
+        <div className="hist-bar">
+          <div className="hist-tabs">
+            {(['all', 'edit', 'build', 'export', 'restore'] as const).map((k) => (
+              <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{k === 'all' ? 'All' : KINDS[k].label + 's'}{k !== 'all' && <em>{counts(k)}</em>}</button>
+            ))}
+          </div>
+          <span className="spacer" />
+          <label className="hist-auto"><input type="checkbox" checked={autos} onChange={(e) => setAutos(e.target.checked)} /> Show autosaves</label>
+          <label className="search"><Icon name="search" size={13} /><input placeholder="Search versions" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        </div>
+        <div className="hist-body">
+          <div className="hist-list">
+            {groups.map(([d, list]) => (
+              <section key={d}>
+                <h3>{d}</h3>
+                {list.map((h) => {
+                  const k = kindOf(h.message);
+                  return (
+                    <button key={h.sha} className={`hist-item k-${k} ${picked?.sha === h.sha ? 'on' : ''}`} onClick={() => setSel(h.sha)}>
+                      <span className="hist-ico"><Icon name={KINDS[k].icon} size={13} /></span>
+                      <span className="hist-text">
+                        <b>{titleOf(h.message)}</b>
+                        <span>{KINDS[k].label}{h.sha === current ? ' · current' : ''}</span>
+                      </span>
+                      <span className="hist-time" title={h.at ? new Date(h.at).toLocaleString() : h.when}>{h.at ? since(h.at) : h.when}</span>
+                    </button>
+                  );
+                })}
+              </section>
+            ))}
+            {!shown.length && !loading && <div className="muted small hist-empty">{items.length ? 'No versions match.' : 'No versions yet.'}</div>}
+            <div ref={sentinel} className="sentinel">{loading && <i className="spin" />}</div>
+          </div>
+          <div className="hist-detail">
+            {picked ? (
+              <>
+                <div className={`hist-d-kind k-${pk}`}><Icon name={KINDS[pk!].icon} size={14} /> {KINDS[pk!].label}{picked.sha === current && <span> · current version</span>}</div>
+                <h3 className="hist-d-title">{titleOf(picked.message)}</h3>
+                <dl className="hist-meta">
+                  <dt>When</dt><dd>{picked.at ? new Date(picked.at).toLocaleString(undefined, {weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : picked.when}</dd>
+                  <dt>Version</dt><dd><code>{picked.sha}</code> <button className="icon" title="Copy version id" onClick={() => navigator.clipboard.writeText(picked.sha)}><Icon name="copy" size={12} /></button></dd>
+                </dl>
+                <h4>Files changed {files && <span className="muted">{files.length}</span>}</h4>
+                <div className="hist-files">
+                  {files === null ? <span className="muted small">Loading…</span> : !files.length ? <span className="muted small">No file changes.</span> : files.slice(0, 200).map((f) => (
+                    <div key={f.file} className={`hist-file s-${f.status}`}><i>{f.status}</i><span className="ellipsis" title={`${f.file} (${FILE_STATUS[f.status] ?? f.status})`}>{f.file}</span></div>
+                  ))}
+                </div>
+                <div className="hist-actions">
+                  {picked.sha === current ? <span className="muted small">This is the version you're on.</span> : confirm ? (
+                    <>
+                      <span className="small">Restore the timeline and scenes from this version?</span>
+                      <span className="spacer" />
+                      <button className="ghost small" onClick={() => setConfirm(false)}>Cancel</button>
+                      <button className="primary small" onClick={() => onRestore(picked.sha)}>Restore</button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="spacer" />
+                      <button className="primary" onClick={() => setConfirm(true)}><Icon name="history" size={14} /> Restore this version</button>
+                    </>
+                  )}
+                </div>
+              </>
+            ) : <div className="muted small">Pick a version to see what changed.</div>}
+          </div>
         </div>
       </div>
     </div>
@@ -342,7 +487,10 @@ export type ExportOpts = {format: string; scale: number; quality: string};
 type Formats = {formats: Record<string, {label: string; note: string; audio: boolean; quality: boolean}>; scales: number[]};
 
 // Format, resolution and quality for an export; the choice is remembered for next time.
-export function ExportModal({width, height, onClose, onExport}: {width: number; height: number; onClose: () => void; onExport: (o: ExportOpts) => void}) {
+const QUALITY_HINT: Record<string, string> = {high: 'Best for posting, larger file', standard: 'Looks the same to most people', small: 'For quick shares and previews'};
+const FORMAT_ICON = (k: string, audio: boolean) => (audio ? 'music' : k === 'gif' ? 'image' : 'film');
+
+export function ExportModal({width, height, frames = 0, fps = 30, onClose, onExport}: {width: number; height: number; frames?: number; fps?: number; onClose: () => void; onExport: (o: ExportOpts) => void}) {
   const [info, setInfo] = useState<Formats | null>(null);
   const [opts, setOpts] = useState<ExportOpts>(() => {
     try {
@@ -352,34 +500,88 @@ export function ExportModal({width, height, onClose, onExport}: {width: number; 
     }
   });
   useEffect(() => void call<Formats>('export:formats').then(setInfo), []);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
   if (!info) return null;
-  const f = info.formats[opts.format] ?? info.formats.mp4;
-  const go = () => (localStorage.setItem('vs-export', JSON.stringify(opts)), onExport(opts));
+  const key = info.formats[opts.format] ? opts.format : 'mp4';
+  const f = info.formats[key];
+  const go = () => (localStorage.setItem('vs-export', JSON.stringify({...opts, format: key})), onExport({...opts, format: key}));
   const even = (n: number) => Math.round(n / 2) * 2;
+  const secs = Math.round(frames / fps);
+  const length = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  const qualityName = (q: string) => (q === 'small' ? 'Smaller file' : q[0].toUpperCase() + q.slice(1));
+  const groups: [string, string, [string, Formats['formats'][string]][]][] = [
+    ['Video', 'video', Object.entries(info.formats).filter(([, x]) => !x.audio)],
+    ['Audio only', 'audio', Object.entries(info.formats).filter(([, x]) => x.audio)],
+  ];
+  const summary = [f.label, !f.audio && `${even(width * opts.scale)} × ${even(height * opts.scale)}`, f.quality && qualityName(opts.quality), frames > 0 && length].filter(Boolean);
+
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-body" onClick={(e) => e.stopPropagation()}>
-        <div className="row"><h2>Export</h2><span className="spacer" /><button className="icon" onClick={onClose}><Icon name="x" size={14} /></button></div>
-        <div className="format-grid">
-          {Object.entries(info.formats).map(([k, x]) => (
-            <button key={k} className={`format ${opts.format === k ? 'on' : ''}`} onClick={() => setOpts({...opts, format: k})}>
-              <b>{x.label}</b><span>{x.note}</span>
-            </button>
-          ))}
+      <div className="modal-body export-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="settings-head">
+          <div>
+            <h3>Export</h3>
+            <p className="muted small">{width} × {height}{frames > 0 && ` · ${length} · ${fps} fps`}</p>
+          </div>
+          <button className="icon" onClick={onClose} title="Close"><Icon name="x" size={14} /></button>
         </div>
-        {!f.audio && (
-          <label className="field"><span>Resolution</span>
-            <select value={opts.scale} onChange={(e) => setOpts({...opts, scale: Number(e.target.value)})}>
-              {info.scales.map((sc) => <option key={sc} value={sc}>{even(width * sc)} × {even(height * sc)}{sc === 1 ? ' (project)' : ''}</option>)}
-            </select>
-          </label>
-        )}
-        {f.quality && (
-          <label className="field"><span>Quality</span>
-            <div className="seg grow">{['high', 'standard', 'small'].map((q) => <button key={q} className={opts.quality === q ? 'on' : ''} onClick={() => setOpts({...opts, quality: q})}>{q === 'small' ? 'Smaller file' : q[0].toUpperCase() + q.slice(1)}</button>)}</div>
-          </label>
-        )}
-        <div className="row"><span className="muted small">Saved to the project's out folder and your Space.</span><span className="spacer" /><button className="ghost" onClick={onClose}>Cancel</button><button className="primary" onClick={go}><Icon name="download" /> Export</button></div>
+
+        <div className="settings-scroll">
+          {groups.map(([title, kind, list]) => list.length > 0 && (
+            <section key={kind} className="export-sec">
+              <h4>{title}</h4>
+              <div className="fmt-grid" role="radiogroup">
+                {list.map(([k, x]) => (
+                  <button key={k} role="radio" aria-checked={key === k} className={`fmt ${key === k ? 'on' : ''}`} onClick={() => setOpts({...opts, format: k})}>
+                    <span className="fmt-ico"><Icon name={FORMAT_ICON(k, x.audio)} size={16} /></span>
+                    <span className="fmt-text"><b>{x.label}{k === 'mp4' && <span className="pill ok">Recommended</span>}</b><span className="muted small">{x.note}</span></span>
+                    {key === k && <Icon name="check" size={14} />}
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
+
+          {!f.audio && (
+            <section className="export-sec">
+              <h4>Size</h4>
+              <div className="seg size-seg">
+                {info.scales.map((sc) => (
+                  <button key={sc} className={opts.scale === sc ? 'on' : ''} onClick={() => setOpts({...opts, scale: sc})}>
+                    <b>{sc === 1 ? 'Original' : `${sc}×`}</b><span>{even(width * sc)} × {even(height * sc)}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {f.quality && (
+            <section className="export-sec">
+              <h4>Quality</h4>
+              <div className="seg size-seg">
+                {['high', 'standard', 'small'].map((q) => (
+                  <button key={q} className={opts.quality === q ? 'on' : ''} onClick={() => setOpts({...opts, quality: q})}>
+                    <b>{qualityName(q)}</b><span>{QUALITY_HINT[q]}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+
+        <div className="settings-foot export-foot">
+          <div className="export-summary">
+            <span className="small">{summary.join(' · ')}</span>
+            <span className="muted small"><Icon name="folder" size={12} /> Saved to the project's out folder and your Space</span>
+          </div>
+          <span className="spacer" />
+          <button className="ghost" onClick={onClose}>Cancel</button>
+          <button className="primary" onClick={go}><Icon name="download" /> Export</button>
+        </div>
       </div>
     </div>
   );
