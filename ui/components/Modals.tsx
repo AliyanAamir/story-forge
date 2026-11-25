@@ -180,8 +180,99 @@ function CopyCmd({cmd}: {cmd: string}) {
   );
 }
 
+const SETTINGS_TABS = {
+  access: {title: 'Claude access', blurb: 'How Storyforge signs in to Claude.'},
+  agents: {title: 'Agents', blurb: 'Which model each agent runs on, and how many work at once.'},
+  connections: {title: 'Connections', blurb: 'Services your agents can use on your own accounts.'},
+  usage: {title: 'Usage', blurb: 'What each agent used of your plan, and which skills it loaded.'},
+};
+
+type HiggsStatus = {connected: boolean; ready: boolean; credits: number | null; account: string | null; tools: string[]; error: string | null; checkedAt: number | null};
+
+function ConnectionsTab({run}: {run: <T>(p: Promise<T>) => Promise<T | undefined>}) {
+  const [hf, setHf] = useState<HiggsStatus | null>(null);
+  const [busy, setBusy] = useState<'' | 'connect' | 'refresh' | 'disconnect'>('');
+  useEffect(() => {
+    call<HiggsStatus>('higgsfield:status').then(setHf);
+  }, []);
+  const act = async (kind: 'connect' | 'refresh' | 'disconnect') => {
+    setBusy(kind);
+    const r = await run(call<HiggsStatus>(`higgsfield:${kind}`));
+    if (r) setHf(r);
+    setBusy('');
+  };
+  return (
+    <div className="conn-card">
+      <div className="conn-top">
+        <div>
+          <b>Higgsfield</b>
+          <span className="muted small"> AI image, video and audio generation (Nano Banana, Kling, Veo, Seedance, Gemini Omni…)</span>
+        </div>
+        {hf?.connected ? <span className={`pill ${hf.ready ? 'ok' : 'warn'}`}>{hf.ready ? 'Connected' : hf.error ? 'Needs attention' : 'No credits'}</span> : <span className="pill">Not connected</span>}
+      </div>
+      {hf?.connected ? (
+        <>
+          <p className="small">
+            {hf.account ? `${hf.account} · ` : ''}{hf.credits != null ? `${hf.credits} credits` : 'credits unknown'} · {hf.tools.length} tools
+          </p>
+          {hf.error && <p className="small test fail">{hf.error}</p>}
+          <p className="muted small">The Editor, Director, Orchestrator and @agents with the generate ability use it while it is connected and has credits. They ask before any job of more than a few generations.</p>
+          <div className="row test-row">
+            <button className="ghost small" disabled={!!busy} onClick={() => act('refresh')}>{busy === 'refresh' ? 'Checking…' : 'Check credits'}</button>
+            <button className="ghost small" disabled={!!busy} onClick={() => act('disconnect')}>{busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect'}</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <ol className="steps">
+            <li>Click Connect. Your browser opens the Higgsfield sign-in.</li>
+            <li>Sign in and allow Storyforge. The sign-in is encrypted in your Keychain.</li>
+          </ol>
+          <div className="row test-row">
+            <button className="primary small" disabled={!!busy} onClick={() => act('connect')}>{busy === 'connect' ? 'Waiting for the browser…' : 'Connect Higgsfield'}</button>
+            {hf?.error && <span className="test fail">{hf.error}</span>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+type Usage = {days: number; roles: {name: string; runs: number; tokens: number; cacheRead: number; skillLoads: number; avgOffered: number | null; models: Record<string, number>; limitHits: number}[]; skills: {name: string; loads: number}[]};
+const kTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+
+function UsageTab() {
+  const [days, setDays] = useState(7);
+  const [u, setU] = useState<Usage | null>(null);
+  useEffect(() => {
+    call<Usage>('usage:summary', days).then(setU);
+  }, [days]);
+  return (
+    <>
+      <div className="seg usage-days">
+        {[1, 7, 30].map((d) => <button key={d} className={days === d ? 'on' : ''} onClick={() => setDays(d)}>{d === 1 ? 'Today' : `${d} days`}</button>)}
+      </div>
+      {u && (
+        <table className="usage-table">
+          <thead><tr><th>Agent</th><th>Runs</th><th>Tokens</th><th>Per run</th><th>Skills offered</th><th>Skills loaded</th><th>Limit hits</th></tr></thead>
+          <tbody>
+            {u.roles.map((r) => (
+              <tr key={r.name}>
+                <td>{r.name}</td><td>{r.runs}</td><td>{r.tokens ? kTokens(r.tokens) : '–'}</td><td>{r.tokens ? kTokens(Math.round(r.tokens / r.runs)) : '–'}</td>
+                <td>{r.avgOffered ?? '–'}</td><td>{r.skillLoads}</td><td>{r.limitHits || ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {u && !!u.skills.length && <p className="small">Most loaded skills: {u.skills.slice(0, 8).map((s) => `${s.name} (${s.loads})`).join(', ')}</p>}
+      <p className="muted small hint">Tokens are fresh input, cache writes and output: what counts most against your plan. Runs before this update show no token counts.</p>
+    </>
+  );
+}
+
 export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: Promise<T>) => Promise<T | undefined>}) {
-  const [tab, setTab] = useState<'access' | 'agents'>('access');
+  const [tab, setTab] = useState<'access' | 'agents' | 'connections' | 'usage'>('access');
   const [mode, setMode] = useState<Mode>('local');
   const [savedMode, setSavedMode] = useState<Mode>('local');
   const [hasSecret, setHasSecret] = useState(false);
@@ -229,12 +320,14 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
           <h2>Settings</h2>
           <button className={tab === 'access' ? 'on' : ''} onClick={() => setTab('access')}><Icon name="lock" size={14} /> Claude access</button>
           <button className={tab === 'agents' ? 'on' : ''} onClick={() => setTab('agents')}><Icon name="sparkles" size={14} /> Agents</button>
+          <button className={tab === 'connections' ? 'on' : ''} onClick={() => setTab('connections')}><Icon name="external" size={14} /> Connections</button>
+          <button className={tab === 'usage' ? 'on' : ''} onClick={() => setTab('usage')}><Icon name="chart" size={14} /> Usage</button>
         </nav>
         <div className="settings-main">
           <div className="settings-head">
             <div>
-              <h3>{tab === 'access' ? 'Claude access' : 'Agents'}</h3>
-              <p className="muted small">{tab === 'access' ? 'How Storyforge signs in to Claude.' : 'Which model each agent runs on, and how many work at once.'}</p>
+              <h3>{SETTINGS_TABS[tab].title}</h3>
+              <p className="muted small">{SETTINGS_TABS[tab].blurb}</p>
             </div>
             <button className="icon" onClick={onClose} title="Close"><Icon name="x" size={14} /></button>
           </div>
@@ -313,9 +406,12 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
                     <button disabled={settings.concurrency >= 8} onClick={() => setSettings({...settings, concurrency: settings.concurrency + 1})}><Icon name="plus" size={12} /></button>
                   </div>
                 </div>
-                <p className="muted small hint">Any model can do any job. Fable and Opus give the best results; Sonnet and Haiku are faster and use less of your plan.</p>
+                <p className="muted small hint">Any model can do any job. Opus gives the best results; Sonnet and Haiku are faster and use less of your plan. Fable needs usage credits on Pro and Max plans: if your plan can't run it, agents switch to Opus on their own.</p>
               </>
             )}
+
+            {tab === 'connections' && <ConnectionsTab run={run} />}
+            {tab === 'usage' && <UsageTab />}
           </div>
 
           <div className="settings-foot">

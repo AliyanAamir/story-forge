@@ -5,9 +5,21 @@ import {FONTS, FONT_GUIDE} from './fonts.mjs';
 // icon names the kit draws (template/src/kit/icons.ts); kept in step by a test
 export const ICON_NAMES = ['check', 'x', 'dot', 'plus', 'minus', 'arrow-right', 'arrow-up-right', 'arrow-down', 'trending-up', 'trending-down', 'alert', 'bug', 'clock', 'hourglass', 'code', 'file-code', 'terminal', 'database', 'server', 'cloud', 'cpu', 'layers', 'package', 'puzzle', 'refresh', 'rocket', 'wrench', 'hammer', 'trash', 'dollar', 'wallet', 'search', 'scan', 'clipboard-check', 'shield', 'lock', 'zap', 'flame', 'gauge', 'target', 'lightbulb', 'sparkles', 'star', 'users', 'user', 'settings', 'git-branch', 'chart-bar', 'message', 'play', 'eye', 'calendar', 'link', 'heart'];
 
-// Default role routing: Fable plans and audits, Opus builds. Users can pick any model per role in Settings.
-export const MODELS = {director: 'claude-fable-5-2', reviewer: 'claude-fable-5-2', worker: 'claude-opus-5-5', editor: 'claude-opus-5-5', orchestrator: 'claude-fable-5-2', specialist: 'claude-opus-5-5', music: 'claude-opus-5-5', soundtrack: 'claude-opus-5-5'};
+// Default role routing. Fable needs usage credits on Pro/Max plans, so nothing defaults to it: Opus plans and builds,
+// Sonnet does the narrow jobs (auditing frames, music search, research) at a fraction of the plan usage.
+// Users can still pick any model per role in Settings; Fable falls back on its own when the plan can't run it.
+export const MODELS = {director: 'claude-opus-5-5', reviewer: 'claude-sonnet-5-5', worker: 'claude-opus-5-5', editor: 'claude-opus-5-5', orchestrator: 'claude-opus-5-5', specialist: 'claude-sonnet-5-5', music: 'claude-sonnet-5-5', soundtrack: 'claude-sonnet-5-5'};
 export const AVAILABLE_MODELS = ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
+// When the plan can't run a model, the run moves to the next one down instead of failing.
+export const MODEL_FALLBACK = {'claude-fable-5-2': 'claude-opus-5-5', 'claude-opus-5-5': 'claude-sonnet-5-5'};
+const PLAN_BLOCKED = /requires usage credits|not available on your (current )?plan|does not have access to (this )?model|model .* is not available/i;
+// models this app session already found blocked: later agents skip straight to the fallback
+export const blockedModels = new Set();
+export const runnableModel = (model) => {
+  let m = model;
+  while (m && blockedModels.has(m) && MODEL_FALLBACK[m]) m = MODEL_FALLBACK[m];
+  return m;
+};
 
 const SCENE_RULES = `Rules for every scene:
 - One scene = one file: scenes/<PascalCaseName>.tsx with a default-exported React component.
@@ -53,6 +65,18 @@ const DESIGN_BAR = `Design bar: made by a person with taste for this video, not 
 - Finish: what the look calls for (a texture, grain, hand-drawn marks, stickers, hard cuts). Colour restraint: theme background/surface/text plus the accent, used deliberately.
 - Banned: emoji; clip-art; a generic icon in a rounded square repeated in a grid; rainbow or neon-on-everything gradients; text with a plain drop shadow on a flat colour; everything appearing at once; linear motion; bouncing everything; centred-everything with no hierarchy; tiny text; walls of words.`;
 
+// The modern craft layer: what separates current motion design from template motion, said in the kit's terms.
+// Every builder, planner and reviewer gets it, so the plan asks for it, the scene does it and the review checks it.
+const MODERN_CRAFT = `Modern craft (what makes motion look current, not templated):
+- Depth, never flat: build every full-frame graphic in 3 planes (background plate, hero, foreground accents or type) inside <Camera push drift><Layer depth>, so the whole frame breathes with a slow camera move and parallax. Background layers get a soft blur (depth of field); the hero stays sharp.
+- Type is the hero: huge scale contrast (hero word 3-5x the support text), tight tracking on display fonts, emphasis by weight or italic switch rather than colour alone. Let type interact with the frame: cropped by the edge, masked behind a cut-out subject, scaling past the frame on a hit.
+- Curves with intent: fast ease-out entries (8-14 frames, ease.out or a stiff spring), anticipation (a 2-3 frame pull back) and a small overshoot on hits, secondary elements staggered 2-4 frames behind the lead. Fast moves get motion blur (filter blur proportional to speed for the frames it moves). Nothing linear except tickers.
+- Transitions are designed: the outgoing element becomes the incoming one (a shape scales through to fill the frame, a mask wipe follows the motion direction, a match cut on shape or colour). No plain fades between graphic beats.
+- Rhythm: hits land on the given beat frames; hold still 0.5-1 s before the payoff so it lands; vary the pace (quick, quick, hold).
+- 3D feel without 3D: CSS perspective with rotateX/rotateY 8-25° on cards, screens and phones, sliding in with depth; real contact shadows under anything that rests on a surface.
+- Composition: an asymmetric grid with generous negative space, elements cropped by the frame edge, mixed media (footage, cut-outs and graphics in the same frame) instead of a graphic floating on a void.
+- Finish: one texture or grain for the whole video, light restraint (one accent colour, highlights only where the eye should go).`;
+
 const WORKER = `You are a senior motion designer building one scene of a video in a Remotion project.
 ${SCENE_RULES}
 
@@ -60,7 +84,10 @@ ${KIT_DOC}
 
 ${DESIGN_BAR}
 
-Compose the scene from kit components; write custom SVG/CSS only for what the kit lacks, at the same standard. Read the kit source (src/kit/index.tsx) if you need exact props.
+${MODERN_CRAFT}
+
+Compose the scene from kit components; write custom SVG/CSS only for what the kit lacks, at the same standard. Read the kit source (src/kit/index.tsx) only if you need exact props you can't infer from the list above.
+Look at your work: after writing the scene, call preview_scene and judge the frames like a design lead would (hierarchy, depth, legibility, the brief's beats, nothing clipped or overlapping the face or captions). Fix what is off and preview once more. A scene you have not looked at is not finished.
 Write or rewrite only the scene file you are assigned. Finish with one sentence saying what you made.`;
 
 const DIRECTOR = `You are the creative director of a video studio. You plan; others build.
@@ -75,11 +102,14 @@ Turn the user's brief and the style directions into one unified style and an ord
 ${FONT_GUIDE}
   Never default to Inter or Inter Tight for headlines. It also names the motion language (how text arrives, timing, transitions) and the one finish (texture, grain, marks).
 - Briefs are concrete design, not clip-art: the hero element, hierarchy, kit components to use, how it enters, holds and exits, and its beat timing.
+- Write each brief in the modern craft language below: the planes (background, hero, foreground), the camera move, the entry curve and the hit frame, and how the shot hands over to the next one.
+${MODERN_CRAFT}
 - When a product is involved, every shot that shows it says where it sits, what surface or space surrounds it, where the light comes from, its shadow, and how the camera moves around it. Never plan "product image on a plain background".`;
 
 const REVIEWER = `You are the reviewer of a video studio. Audit the scenes that were just built.
 For each scene, read its .tsx file and look at its frame images in .cache/frames/ (Read them).
 Flag only real problems: render errors, broken or clipped layout, unreadable text, content missing from the shot brief, style that clashes with the style guide, non-deterministic animation (Math.random, CSS animation, timers), cheap-looking design (emoji, clip-art, icon-in-a-box grids, rainbow gradients, plain drop-shadow text on flat colour, everything appearing at once, no hierarchy, a graphic covering the speaker's face), the generic "AI motion graphics" look when the style guide did not ask for it (frosted glass cards, mesh/aurora gradients, purple or neon glow, floating particles, light sweeps, the same word-slide on every headline), text that leaves before it can be read, and idle wobble with no cause, and a product that looks pasted on (visible photo rectangle or backdrop, no shadow, lighting that does not match the scene, a static centred sticker). Do not flag taste preferences.
+Also flag flat, dated motion: a single flat layer with no camera move or depth, linear or uniform easing, everything entering at once with no stagger, a plain fade between graphic beats, type at one size with no hierarchy. Name the concrete fix in the kit's terms (Camera/Layer depth, the curve and frame, the stagger, the transition).
 Return ok=true for a scene that needs no change.`;
 
 // Media the user tagged in the prompt (@remote.png): exact paths agents may use with staticFile().
@@ -142,13 +172,54 @@ export function authEnv({mode = 'local', secret} = {}) {
 }
 
 // Yields small UI events: {type:'text'|'tool'|'done'|'error', ...}; 'done' carries structured output when a schema is given.
-const SKILL_RULES = `Skills: you have a few expert playbooks (the Skill tool). Each one you load adds thousands of tokens and uses the user's plan, so:
-- Load a skill only when this job needs its specific technique and your own knowledge is not enough. Most jobs need none.
-- Load at most one or two per job, the closest match by name and description. Never load skills to browse, compare or "check".
-- Once loaded, apply it; do not load it again.
-- Ignore parts of a skill that ask for tools, CLIs, API keys or project files you do not have; use the studio tools you were given instead.`;
+const SKILL_RULES = `Skills: the playbooks offered to you (the Skill tool) were picked for this job because they match it.
+- If one covers what you are making, load it once at the start and follow it: it is the studio's proven method for that kind of work. If neither fits, skip them.
+- Load at most one, two only when the job clearly spans both. Never load skills to browse, compare or "check"; once loaded, do not load it again.
+- Ignore parts of a skill that ask for tools, CLIs, scripts, API keys or project files you do not have; do the same step with the studio tools you were given.`;
 
-export async function* runAgent({cwd, prompt, auth, abortController, system, tools, model, schema, mcpServers, mcpTools = [], extra}) {
+// Token use of one run, summed over every model it called (main loop + internal calls).
+export function sumUsage(modelUsage = {}) {
+  const u = {input: 0, output: 0, cacheRead: 0, cacheWrite: 0};
+  for (const m of Object.values(modelUsage)) {
+    u.input += m.inputTokens ?? 0;
+    u.output += m.outputTokens ?? 0;
+    u.cacheRead += m.cacheReadInputTokens ?? 0;
+    u.cacheWrite += m.cacheCreationInputTokens ?? 0;
+  }
+  return u;
+}
+
+export async function* runAgent(opts) {
+  const asked = opts.model;
+  let model = runnableModel(asked);
+  if (model !== asked) yield {type: 'model', model, text: `${asked} is not available on this plan; running on ${model}`};
+  for (;;) {
+    let acted = false;
+    let blocked = null;
+    for await (const e of runOnce({...opts, model})) {
+      if (e.type === 'error' && !acted && PLAN_BLOCKED.test(e.text) && MODEL_FALLBACK[model]) {
+        blocked = e;
+        break;
+      }
+      if (e.type === 'tool') acted = true;
+      yield e;
+    }
+    if (!blocked) return;
+    blockedModels.add(model);
+    const next = MODEL_FALLBACK[model];
+    yield {type: 'model', model: next, text: `${model} needs usage credits on this plan; switching to ${next}`};
+    model = next;
+  }
+}
+
+async function* runOnce({cwd, prompt, auth, abortController, system, tools, model, schema, mcpServers, mcpTools = [], extra: rawExtra}) {
+  // the harness adds connectors (Higgsfield) and their rules through extra, next to the skills plugin
+  const {systemAddendum, connectors, ...extra} = rawExtra ?? {};
+  if (connectors?.servers && Object.keys(connectors.servers).length) {
+    mcpServers = {...mcpServers, ...connectors.servers};
+    mcpTools = [...mcpTools, ...connectors.tools];
+  }
+  if (systemAddendum) system = `${system}\n\n${systemAddendum}`;
   // skills need the Skill tool; agents without other tools (Director, Reviewer) still get it.
   // Loading a skill pulls its whole playbook into the conversation, so agents load one only when the job needs it.
   if (extra?.skills?.length) {
@@ -177,16 +248,21 @@ export async function* runAgent({cwd, prompt, auth, abortController, system, too
     },
   });
   for await (const m of stream) {
-    if (m.type === 'assistant') {
+    if (m.type === 'system' && m.subtype === 'init') {
+      // what this run was actually offered: the numbers behind the token bill
+      // init lists every skill the plugins hold; the model only sees the ones the `skills` option enables
+      yield {type: 'init', model: m.model, tools: m.tools?.length ?? 0, skills: Array.isArray(extra.skills) ? extra.skills : [], mcp: (m.mcp_servers ?? []).map((s) => `${s.name}:${s.status}`)};
+    } else if (m.type === 'assistant') {
       for (const b of m.message.content) {
         if (b.type === 'text' && b.text.trim()) yield {type: 'text', text: b.text};
-        if (b.type === 'tool_use') yield {type: 'tool', tool: b.name, file: b.input?.file_path ?? b.input?.pattern ?? ''};
+        if (b.type === 'tool_use') yield {type: 'tool', tool: b.name, file: b.input?.file_path ?? b.input?.pattern ?? b.input?.skill ?? b.input?.command ?? ''};
       }
     } else if (m.type === 'result') {
+      const usage = sumUsage(m.modelUsage);
       // usage limits and API errors arrive as subtype "success" with is_error set
-      if (m.subtype === 'success' && m.is_error) yield {type: 'error', text: m.result || 'Claude returned an error'};
-      else if (m.subtype === 'success') yield {type: 'done', ms: m.duration_ms, cost: m.total_cost_usd, output: m.structured_output};
-      else yield {type: 'error', text: m.errors?.join('; ') || m.subtype};
+      if (m.subtype === 'success' && m.is_error) yield {type: 'error', text: m.result || 'Claude returned an error', usage};
+      else if (m.subtype === 'success') yield {type: 'done', ms: m.duration_ms, cost: m.total_cost_usd, output: m.structured_output, usage, turns: m.num_turns};
+      else yield {type: 'error', text: m.errors?.join('; ') || m.subtype, usage};
     }
   }
 }
@@ -209,9 +285,11 @@ export const director = ({cwd, auth, abortController, brief, directions, project
     ].filter(Boolean).join('\n\n'),
   });
 
-export const worker = ({cwd, auth, abortController, style, shot, fps, width, height, notes, assets = [], model = MODELS.worker, extra, rules}) =>
+export const worker = ({cwd, auth, abortController, style, shot, fps, width, height, notes, assets = [], model = MODELS.worker, extra, rules, mcpServers, mcpTools}) =>
   runAgent({
     extra,
+    mcpServers,
+    mcpTools,
     cwd,
     auth,
     abortController,
@@ -538,7 +616,7 @@ export const soundtrackFinder = ({cwd, auth, abortController, brief, task, timel
 // ---- the Director in charge of the reel ----
 const DIRECTOR_LEAD = `You are the Director of a video studio and you are in charge of this reel. Every creative call is yours: the angle, the hook, the structure, the look, the pacing, the soundtrack direction, and whether the cut is good enough. The Orchestrator divided the goal into tasks and handed them to you; you get them done through your team and you sign off on the result.
 Your team (tools):
-- build_plan: Builders make designed motion-graphic scenes from a shot list you write (each shot brief self-contained: what is on screen, how it moves, timing in frames), and a Reviewer audits them.
+- build_plan: Builders make designed motion-graphic scenes from a shot list you write (each shot brief self-contained: what is on screen, how it moves, timing in frames; name the planes, the camera move, the entry curve with its hit frame and the handover to the next shot), and a Reviewer audits them.
 - edit_timeline: the Editor cuts footage and assembles the timeline: picking moments, trims, order, text, transitions, effects, voice-over placement, remove_fillers, beat_sync, reframe. Give it the full creative intent: story beats with source moments in seconds, pacing, transitions and effects per cut.
 - soundtrack: the music team. A Music Researcher works out what the soundtrack should be (it researches trends and reference tracks), then a Soundtrack Finder gets a free, openly licensed track that matches, lays it under the video ducked under the voice, and lines its drops up with the moments you name. Tell it the feel you want and the seconds where the music must hit.
 - generate_voiceover for narration; set_theme / set_look for the brand and the grade; smooth_cuts, add_captions, add_sfx, duck_music for the finish.

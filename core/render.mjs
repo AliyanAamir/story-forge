@@ -119,12 +119,13 @@ export async function renderClipFrames(dir, project, clips) {
 }
 
 // Stills at given timeline frames for agents that check their own cut: small JPEGs, one bundle for all.
-export async function renderStills(dir, project, frames, {width = 360, prepared} = {}) {
+export async function renderStills(dir, project, frames, {width = 360, prepared, sub = 'watch'} = {}) {
   const own = !prepared;
   const p = prepared ?? (await prepare(dir, project));
   const {serveUrl, inputProps, composition} = p;
   try {
-  const outDir = path.join(dir, '.cache', 'watch');
+  // each caller gets its own folder: parallel builders and the editor must not wipe each other's frames
+  const outDir = path.join(dir, '.cache', sub.replace(/[^\w-]/g, '_'));
   fs.rmSync(outDir, {recursive: true, force: true});
   fs.mkdirSync(outDir, {recursive: true});
   const scale = Math.min(1, width / project.width);

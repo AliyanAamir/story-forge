@@ -26,11 +26,12 @@ import * as C from './canvas.mjs';
 import {readSaved} from './library.mjs';
 import {logAction} from './activity.mjs';
 import {studyReference} from './inspire.mjs';
-import {skillOptions} from './skills.mjs';
+import {skillOptions, builtinDir, pluginDir} from './skills.mjs';
+import {HIGGSFIELD_RULES} from './higgsfield.mjs';
 import {editCaptionWords} from './captionedit.mjs';
 import {cleanMetadata} from './clean.mjs';
 import {matteClip} from './matte.mjs';
-import {renderClipFrames, renderProject, exportStill} from './render.mjs';
+import {renderClipFrames, renderProject, exportStill, renderStills} from './render.mjs';
 
 // role -> model id; Builders use the agent module's 'worker' default
 export const ROLE_MODELS = {orchestrator: MODELS.orchestrator, director: MODELS.director, reviewer: MODELS.reviewer, builder: MODELS.worker, editor: MODELS.editor, scout: MODELS.reviewer, specialist: MODELS.specialist, music: MODELS.music, soundtrack: MODELS.soundtrack};
@@ -56,6 +57,7 @@ export const CAPABILITIES = {
   timeline: 'edits the timeline',
   motion: 'has motion graphics built and revised',
   product: 'cuts people, pets and products out of any image (busy footage stills too) and integrates them into scenes',
+  generate: 'generates images, video and audio with Higgsfield on the user\'s account (when connected and credits are left)',
 };
 const COLORS = ['#fcc419', '#ff922b', '#ffd43b', '#f59f00', '#ffa94d', '#fab005']; // builders: yellows, like the Builders avatar
 
@@ -540,7 +542,7 @@ export class Studio extends EventEmitter {
       this.agents.delete(old.id);
       this.agents.set(old.id, old);
       this.saveAgents();
-      this.log({agent: old.name, agentId: old.id, role, kind: 'start', detail: re.mode === 'continue' ? 'Continued' : 'Run again'});
+      this.log({agent: old.name, agentId: old.id, role, kind: 'start', model: old.model, detail: re.mode === 'continue' ? 'Continued' : 'Run again'});
       this.emit('agent', {...old, log: old.log.slice(-60)});
       return old;
     }
@@ -551,7 +553,7 @@ export class Studio extends EventEmitter {
     const agent = {id, role, name, model: this.models[role], color, status: 'running', log: [], focus: null, startedAt: Date.now(), ...(parent && {parent: parent.id, parentName: parent.name}), ...(purpose && {purpose})};
     this.agents.set(id, agent);
     this.saveAgents();
-    this.log({agent: name, agentId: id, role, kind: 'start', detail: purpose ?? (parent ? `Started by ${parent.name}` : `${role} started`), ...(parent && {parent: parent.name})});
+    this.log({agent: name, agentId: id, role, kind: 'start', model: agent.model, detail: purpose ?? (parent ? `Started by ${parent.name}` : `${role} started`), ...(parent && {parent: parent.name})});
     this.emit('agent', {...agent});
     return agent;
   }
@@ -642,13 +644,20 @@ export class Studio extends EventEmitter {
   }
 
   update(agent, event) {
+    const base = {agent: agent.name, agentId: agent.id, role: agent.role};
+    // what the run was offered (tools, skills, MCP servers): activity log only, not the card
+    if (event.type === 'init') return void this.log({...base, kind: 'init', model: event.model, detail: `${event.tools} tools; skills offered: ${event.skills.length}${event.mcp.length ? `; mcp: ${event.mcp.join(', ')}` : ''}`, skills: event.skills});
+    // the plan could not run the chosen model: the run moved to a fallback
+    if (event.type === 'model') {
+      agent.model = event.model;
+      event = {type: 'text', text: event.text};
+    }
     if (event.type === 'focus') agent.focus = event.clipId;
     else agent.log.push({...event, at: Date.now()});
-    const base = {agent: agent.name, agentId: agent.id, role: agent.role};
-    if (event.type === 'tool') this.log({...base, kind: 'tool', detail: `${event.tool.replace(/^mcp__\w+?__/, '')}${event.file ? ` ${event.file}` : ''}`});
+    if (event.type === 'tool') this.log({...base, kind: event.tool === 'Skill' ? 'skill' : 'tool', detail: `${event.tool.replace(/^mcp__\w+?__/, '')}${event.file ? ` ${event.file}` : ''}`});
     if (event.type === 'text') this.log({...base, kind: 'note', detail: event.text});
-    if (event.type === 'done') this.log({...base, kind: 'done', detail: `Finished${event.ms ? ` in ${Math.round(event.ms / 1000)}s` : ''}`, ...(event.cost && {cost: event.cost})});
-    if (event.type === 'error') this.log({...base, kind: 'error', detail: event.text});
+    if (event.type === 'done') this.log({...base, kind: 'done', model: agent.model, detail: `Finished${event.ms ? ` in ${Math.round(event.ms / 1000)}s` : ''}`, ...(event.cost && {cost: event.cost}), ...(event.usage && {usage: event.usage}), ...(event.turns && {turns: event.turns})});
+    if (event.type === 'error') this.log({...base, kind: 'error', model: agent.model, detail: event.text, ...(event.usage && {usage: event.usage})});
     if (event.type === 'ask') this.log({...base, kind: 'ask', detail: event.text});
     if (event.type === 'user' || event.type === 'answer') this.log({...base, kind: 'reply', detail: event.text});
     if (event.type === 'done') agent.status = 'done';
@@ -756,7 +765,8 @@ export class Studio extends EventEmitter {
   }
 
   // Each agent gets its own stop switch, wired to Stop all: stopping one agent ends only its run.
-  common(agent) {
+  // topic: the job's own words; the skills offered are routed by it (core/skills.mjs rankSkills)
+  common(agent, topic, {generate = false} = {}) {
     let abortController = this.abort;
     if (agent) {
       abortController = new AbortController();
@@ -767,7 +777,28 @@ export class Studio extends EventEmitter {
       (this.stoppers ??= new Map()).set(agent.id, abortController);
       abortController.signal.addEventListener('abort', () => (all.removeEventListener('abort', onAll), this.stoppers.get(agent.id) === abortController && this.stoppers.delete(agent.id)), {once: true});
     }
-    return {cwd: this.dir, auth: this.auth, abortController, extra: skillOptions(this.disabledSkills, {role: agent?.role === 'editor' && agent?.name !== 'Editor' ? 'editor' : agent?.role, capabilities: agent?.capabilities})};
+    const extra = skillOptions(this.disabledSkills, {role: agent?.role === 'editor' && agent?.name !== 'Editor' ? 'editor' : agent?.role, capabilities: agent?.capabilities, topic, requires: {higgsfield: !!this.higgsfield?.ready}});
+    if (generate && agent) Object.assign(extra, this.generators(agent));
+    return {cwd: this.dir, auth: this.auth, abortController, extra};
+  }
+
+  // Generation connectors for agents that can make media (Editor, Director, Orchestrator, generate specialists).
+  // Higgsfield joins only while it is connected and has credits; the check refreshes in the background.
+  generators(agent) {
+    const hf = this.higgsfield;
+    if (!hf?.connected) return {};
+    if (Date.now() - (hf.status().checkedAt ?? 0) > 10 * 60 * 1000) hf.refresh().catch(() => {});
+    if (!hf.ready || !hf.tools.length) return {};
+    const {server, names} = hf.agentServer({
+      dir: this.dir,
+      importFile: async (file) => {
+        const {media} = await this.importMedia([file], {actor: agent});
+        return this.project.media.find((m) => m.src === media[0]) ?? {src: media[0]};
+      },
+      onSpend: (name) => this.log({agent: agent.name, agentId: agent.id, role: agent.role, kind: 'spend', detail: `higgsfield ${name}`}),
+      roots: [path.join(builtinDir, 'skills'), path.join(pluginDir, 'skills')],
+    });
+    return {connectors: {servers: {higgsfield: server}, tools: names}, systemAddendum: HIGGSFIELD_RULES(hf.status())};
   }
 
   // Stop one running agent (and the agents it started). The rest of the team keeps working.
@@ -794,7 +825,7 @@ export class Studio extends EventEmitter {
     const agent = this.spawn('director', 'Director');
     // a retried plan reaches the UI as an event, since the original request already returned
     this.retryable(agent, () => this.plan({brief, directions, assets}).then((plan) => (this.emit('plan', plan), plan)), {kind: 'plan', args: {brief, directions, assets}});
-    const r = await this.drive(agent, director({...this.common(agent), model: agent.model, rules: this.rules[agent.role], brief, directions, assets: this.resolveAssets(assets), project: JSON.parse(T.describe(this.project))}));
+    const r = await this.drive(agent, director({...this.common(agent, brief), model: agent.model, rules: this.rules[agent.role], brief, directions, assets: this.resolveAssets(assets), project: JSON.parse(T.describe(this.project))}));
     // the plan carries its assets so the Builders get them when it is approved
     return {...r.output, assets};
   }
@@ -833,8 +864,9 @@ export class Studio extends EventEmitter {
     this.update(agent, {type: 'focus', clipId: shot.clipId});
     const clip = this.project.clips.find((c) => c.id === shot.clipId);
     const {fps, width, height} = this.project;
+    const look = this.sceneEyes(agent, shot);
     try {
-      const run = (extraNotes) => this.drive(agent, worker({...this.common(agent), model: agent.model, rules: this.rules[agent.role], style, shot: {...shot, durationInFrames: clip?.duration ?? shot.durationInFrames}, fps, width, height, notes: [notes, extraNotes].filter(Boolean).join('\n\n'), assets}));
+      const run = (extraNotes) => this.drive(agent, worker({...this.common(agent, `${shot.brief}\n${notes ?? ''}`), model: agent.model, rules: this.rules[agent.role], style, shot: {...shot, durationInFrames: clip?.duration ?? shot.durationInFrames}, fps, width, height, notes: [notes, extraNotes].filter(Boolean).join('\n\n'), assets, mcpServers: {scene: look.server}, mcpTools: look.names}));
       await run();
       // a missing package breaks the preview and export: send it straight back once
       const bad = P.badImports(this.dir, shot.name);
@@ -850,6 +882,30 @@ export class Studio extends EventEmitter {
     }
   }
 
+  // A builder's own eyes: render its scene where it sits on the timeline (footage under it, captions over it) and
+  // look before finishing. Builders used to hand in scenes unseen; the Reviewer was the only one who looked.
+  sceneEyes(agent, shot) {
+    let looks = 0;
+    const jpeg = (file) => ({type: 'image', data: fs.readFileSync(file).toString('base64'), mimeType: 'image/jpeg'});
+    const tools = [
+      tool('preview_scene', 'Render 4 frames of your scene as it plays on the timeline (footage under it, captions over it) and look at them. Call it once after writing the scene; fix what looks wrong; call it once more after a fix. Returns the frames, or the render error if the scene does not compile.', {}, async () => {
+        if (++looks > 3) return {content: [{type: 'text', text: 'Preview limit for this run reached: finish now.'}]};
+        P.syncScenes(this.dir);
+        const c = this.project.clips.find((x) => x.id === shot.clipId);
+        if (!c) return {content: [{type: 'text', text: 'The scene is not on the timeline (it may have been deleted).'}], isError: true};
+        const at = [0.1, 0.4, 0.7, 0.95].map((f) => Math.min(c.start + c.duration - 1, c.start + Math.round(c.duration * f)));
+        try {
+          const stills = await renderStills(this.dir, this.project, at, {width: 400, sub: `preview-${shot.name}`});
+          this.update(agent, {type: 'text', text: `Looked at its frames (${looks})`});
+          return {content: [{type: 'text', text: `Frames of your scene at scene frames ${at.map((f) => f - c.start).join(', ')} of ${c.duration}, in order:`}, ...stills.map((st) => jpeg(st.file))]};
+        } catch (err) {
+          return {content: [{type: 'text', text: `The scene failed to render: ${String(err.message).slice(0, 1500)}`}], isError: true};
+        }
+      }),
+    ];
+    return {server: createSdkMcpServer({name: 'scene', version: '1.0.0', timeout: 10 * 60 * 1000, tools}), names: tools.map((t) => `mcp__scene__${t.name}`)};
+  }
+
   async review(shots, style) {
     const built = shots.filter((s) => fs.existsSync(path.join(this.dir, 'scenes', `${s.name}.tsx`)));
     if (!built.length) return;
@@ -860,7 +916,7 @@ export class Studio extends EventEmitter {
       P.syncScenes(this.dir);
       const clips = built.map((s) => this.project.clips.find((c) => c.id === s.clipId)).filter(Boolean);
       await renderClipFrames(this.dir, this.project, clips);
-      const r = await this.drive(agent, reviewer({...this.common(agent), model: agent.model, rules: this.rules[agent.role], style, shots: built}), (e) => {
+      const r = await this.drive(agent, reviewer({...this.common(agent, style), model: agent.model, rules: this.rules[agent.role], style, shots: built}), (e) => {
         const hit = built.find((s) => e.file.includes(s.name));
         if (hit) this.update(agent, {type: 'focus', clipId: hit.clipId});
       });
@@ -1447,7 +1503,7 @@ export class Studio extends EventEmitter {
     const tools = this.withUser(agent, caps ? this.toolsFor(agent, caps, {assets, pending}) : [...this.timelineTools(agent, {assets, pending}), ...this.visionTools(agent), ...this.audioTools(agent), ...this.productTools(agent), ...this.finishTools(agent)]);
     const server = createSdkMcpServer({name: 'timeline', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools});
     try {
-      return await this.drive(agent, editor({...this.common(agent), model: agent.model, rules: this.rules.editor, persona, assets, instruction, selection, directions, timeline: T.describe(this.project), tools: caps?.includes('research') ? ['WebSearch', 'WebFetch'] : [], mcpServers: {timeline: server}, mcpTools: tools.map((t) => `mcp__timeline__${t.name}`)}));
+      return await this.drive(agent, editor({...this.common(agent, instruction, {generate: !caps || caps.includes('generate') || caps.includes('timeline')}), model: agent.model, rules: this.rules.editor, persona, assets, instruction, selection, directions, timeline: T.describe(this.project), tools: caps?.includes('research') ? ['WebSearch', 'WebFetch'] : [], mcpServers: {timeline: server}, mcpTools: tools.map((t) => `mcp__timeline__${t.name}`)}));
     } finally {
       await Promise.allSettled(pending);
       P.syncScenes(this.dir);
@@ -1481,7 +1537,7 @@ export class Studio extends EventEmitter {
     const tools = this.withUser(agent, this.toolsFor(agent, capabilities, {assets, pending}));
     const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools});
     try {
-      const r = await this.drive(agent, specialist({...this.common(agent), model: agent.model, rules: this.rules.specialist, name, brief, task, tools: has('research') ? ['WebSearch', 'WebFetch'] : [], assets, directions, timeline: T.describe(this.project), mcpServers: {studio: server}, mcpTools: tools.map((t) => `mcp__studio__${t.name}`)}));
+      const r = await this.drive(agent, specialist({...this.common(agent, `${brief}\n${task}`, {generate: has('generate')}), model: agent.model, rules: this.rules.specialist, name, brief, task, tools: has('research') ? ['WebSearch', 'WebFetch'] : [], assets, directions, timeline: T.describe(this.project), mcpServers: {studio: server}, mcpTools: tools.map((t) => `mcp__studio__${t.name}`)}));
       return r.text;
     } finally {
       await Promise.allSettled(pending);
@@ -1495,7 +1551,7 @@ export class Studio extends EventEmitter {
     const agent = this.spawn('scout', 'Scout');
     this.retryable(agent, () => this.inspire({url, file, note}), {kind: 'inspire', args: {url, file, note}});
     try {
-      return await studyReference({dir: this.dir, url, file, note, common: {...this.common(agent), model: agent.model, rules: this.rules.scout}, say: (text) => this.update(agent, {type: 'text', text}), drive: (stream) => this.drive(agent, stream), mcp: this.saveServer(agent)});
+      return await studyReference({dir: this.dir, url, file, note, common: {...this.common(agent, note ?? ''), model: agent.model, rules: this.rules.scout}, say: (text) => this.update(agent, {type: 'text', text}), drive: (stream) => this.drive(agent, stream), mcp: this.saveServer(agent)});
     } catch (e) {
       if (agent.status === 'running') this.update(agent, {type: 'error', text: e.message});
       throw e;
@@ -1560,7 +1616,7 @@ export class Studio extends EventEmitter {
       ...this.visionTools(researcher).filter((t) => ['inspect_media', 'transcribe_media', 'watch_timeline', 'find_moments'].includes(t.name)),
     ]);
     const lookServer = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools: look});
-    const r = await this.drive(researcher, musicResearcher({...this.common(researcher), model: researcher.model, rules: this.rules.music, task, directions, timeline: T.describe(this.project), mcpServers: {studio: lookServer}, mcpTools: look.map((t) => `mcp__studio__${t.name}`)}));
+    const r = await this.drive(researcher, musicResearcher({...this.common(researcher, task), model: researcher.model, rules: this.rules.music, task, directions, timeline: T.describe(this.project), mcpServers: {studio: lookServer}, mcpTools: look.map((t) => `mcp__studio__${t.name}`)}));
     const brief = r.output;
     if (!brief?.queries?.length) throw new Error('The Music Researcher did not return a music brief');
     this.log({agent: 'Music Researcher', role: 'music', kind: 'note', detail: `Brief: ${brief.summary} (${brief.genres.join(', ')}, ${brief.bpm.min}-${brief.bpm.max} BPM)`});
@@ -1570,7 +1626,7 @@ export class Studio extends EventEmitter {
     const tools = this.withUser(finder, [...this.musicTools(finder, {commercial}), ...finishing]);
     const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools});
     try {
-      const f = await this.drive(finder, soundtrackFinder({...this.common(finder), model: finder.model, rules: this.rules.soundtrack, brief, task, timeline: T.describe(this.project), mcpServers: {studio: server}, mcpTools: tools.map((t) => `mcp__studio__${t.name}`)}));
+      const f = await this.drive(finder, soundtrackFinder({...this.common(finder, task ?? ''), model: finder.model, rules: this.rules.soundtrack, brief, task, timeline: T.describe(this.project), mcpServers: {studio: server}, mcpTools: tools.map((t) => `mcp__studio__${t.name}`)}));
       return {brief, report: f?.text ?? ''};
     } finally {
       await P.commit(this.dir, `Soundtrack: ${brief.summary.slice(0, 60)}`);
@@ -1621,7 +1677,7 @@ export class Studio extends EventEmitter {
     tools.splice(0, tools.length, ...this.withUser(agent, tools));
     const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools});
     try {
-      const r = await this.drive(agent, directorLead({...this.common(agent), model: agent.model, rules: this.rules.director, brief, tasks, directions, assets, timeline: T.describe(this.project), mcpServers: {studio: server}, mcpTools: tools.map((t) => `mcp__studio__${t.name}`)}));
+      const r = await this.drive(agent, directorLead({...this.common(agent, brief, {generate: true}), model: agent.model, rules: this.rules.director, brief, tasks, directions, assets, timeline: T.describe(this.project), mcpServers: {studio: server}, mcpTools: tools.map((t) => `mcp__studio__${t.name}`)}));
       return r?.text ?? '';
     } finally {
       P.syncScenes(this.dir);
@@ -1702,7 +1758,7 @@ export class Studio extends EventEmitter {
     // a build runs several agents and any of them may wait on the user; let it finish
     const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools});
     try {
-      await this.drive(agent, orchestrator({...this.common(agent), model: agent.model, rules: this.rules.orchestrator, goal, directions, assets, timeline: T.describe(this.project), mcpServers: {studio: server}, mcpTools: tools.map((t) => `mcp__studio__${t.name}`)}));
+      await this.drive(agent, orchestrator({...this.common(agent, goal, {generate: true}), model: agent.model, rules: this.rules.orchestrator, goal, directions, assets, timeline: T.describe(this.project), mcpServers: {studio: server}, mcpTools: tools.map((t) => `mcp__studio__${t.name}`)}));
     } finally {
       P.syncScenes(this.dir);
       await P.commit(this.dir, `Orchestrate: ${goal.slice(0, 60)}`);

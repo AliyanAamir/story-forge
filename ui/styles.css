@@ -1776,3 +1776,12 @@ body.fullscreen .topbar { padding-left: 10px; }
 .behind-modal .seg { display: flex; gap: 4px; }
 .behind-modal .seg button { flex: 1; }
 .behind-modal .seg button.on { background: var(--panel3); color: var(--text); border-color: var(--line2); }
+
+/* Settings → Connections / Usage */
+.conn-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.conn-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.usage-days { margin-bottom: 12px; align-self: flex-start; }
+.usage-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.usage-table th { text-align: left; font-weight: 500; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.usage-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.usage-table td:first-child { text-transform: capitalize; }

@@ -19,7 +19,8 @@ import {GRADES} from '../core/timeline.mjs';
 import {MOOD_NAMES} from '../core/sound.mjs';
 import {createSdkMcpServer} from '@anthropic-ai/claude-agent-sdk';
 import {studyReference, drain} from '../core/inspire.mjs';
-import {listActions, actionFacets, logAction} from '../core/activity.mjs';
+import {listActions, actionFacets, logAction, usageSummary} from '../core/activity.mjs';
+import {Higgsfield} from '../core/higgsfield.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // GUI apps on macOS don't get the shell PATH; agents, git and ffmpeg need it.
@@ -81,8 +82,41 @@ async function writeAuth({mode, secret}) {
   if (studio) studio.auth = await readAuth();
 }
 
+// ---- Higgsfield: the user's own account over OAuth. Tokens are encrypted with safeStorage like the auth secret ----
+const hfFile = () => path.join(app.getPath('userData'), 'higgsfield.json');
+let hfReady = null;
+function higgsfield() {
+  return (hfReady ??= (async () => {
+    let data = null;
+    if (fs.existsSync(hfFile())) {
+      try {
+        data = JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(fs.readFileSync(hfFile(), 'utf8'), 'base64'))).result);
+      } catch {}
+    }
+    let writing = Promise.resolve();
+    const store = {
+      load: () => data,
+      save: (d) => {
+        data = d;
+        writing = writing.then(async () => {
+          if (!d) return fs.rmSync(hfFile(), {force: true});
+          fs.writeFileSync(hfFile(), (await safeStorage.encryptStringAsync(JSON.stringify(d))).toString('base64'), {mode: 0o600});
+        }).catch((err) => logAction({agent: 'Higgsfield', kind: 'error', detail: `Could not save the sign-in: ${err.message}`}));
+      },
+    };
+    const hf = new Higgsfield({store, openUrl: (url) => shell.openExternal(url)});
+    if (hf.connected) hf.refresh().then(dumpHiggsfieldTools).catch(() => {});
+    return hf;
+  })());
+}
+// the tool list (names and schemas only, no tokens), for checking what agents are offered
+const dumpHiggsfieldTools = async () => {
+  const hf = await higgsfield();
+  if (hf.tools.length) fs.writeFileSync(path.join(app.getPath('userData'), 'higgsfield-tools.json'), JSON.stringify(hf.tools.map(({name, description, inputSchema}) => ({name, description, inputSchema})), null, 1));
+};
+
 // A user-made @agent, checked: a handle, instructions, a model and optionally the tool groups it may use.
-const AGENT_CAPS = ['research', 'vision', 'audio', 'timeline', 'motion', 'product'];
+const AGENT_CAPS = ['research', 'vision', 'audio', 'timeline', 'motion', 'product', 'generate'];
 function cleanAgent({name, instructions, model, capabilities} = {}) {
   if (!/^[A-Za-z][\w-]{1,23}$/.test(name ?? '')) throw new Error('Agent names start with a letter and use letters, numbers, - or _ (2-24 characters)');
   if (['director', 'editor', 'scout', 'builder', 'reviewer', 'orchestrator', 'specialist', 'music', 'soundtrack'].includes(name.toLowerCase())) throw new Error(`@${name} is a built-in agent`);
@@ -155,6 +189,7 @@ const handlers = {
     await preview?.close();
     const dir = await P.openProject(name);
     studio = new Studio(dir, await readAuth());
+    studio.higgsfield = await higgsfield();
     applySettings();
     for (const ev of ['project', 'agent', 'agents-cleared', 'scenes', 'plan', 'gesture', 'ask', 'queue', 'library-changed', 'canvas']) studio.on(ev, (d) => send(ev, d));
     // a question from an agent should reach the user even when Storyforge is in the background
@@ -290,7 +325,7 @@ const handlers = {
     const s = readSettings();
     const abortController = new AbortController();
     spaceRuns.add(abortController);
-    const ref = await studyReference({dir, url: file ? undefined : url, file, note, common: {cwd: dir, auth: await readAuth(), abortController, model: s.models.scout ?? ROLE_MODELS.scout, rules: s.rules.scout, extra: S.skillOptions(s.disabledSkills, {role: 'scout'})}, drive: drain, mcp: spaceSaves()}).finally(() => spaceRuns.delete(abortController));
+    const ref = await studyReference({dir, url: file ? undefined : url, file, note, common: {cwd: dir, auth: await readAuth(), abortController, model: s.models.scout ?? ROLE_MODELS.scout, rules: s.rules.scout, extra: S.skillOptions(s.disabledSkills, {role: 'scout', topic: note ?? ''})}, drive: drain, mcp: spaceSaves()}).finally(() => spaceRuns.delete(abortController));
     if (url) Space.markStudied(url, ref.id);
     logAction({project: null, agent: 'Scout', role: 'scout', kind: 'done', detail: `Studied ${url ?? path.basename(file)}: saved "${ref.title}"`});
     return ref;
@@ -501,6 +536,22 @@ Rules: wires go from earlier to later steps, never in a loop. Mark the inputs th
     return s;
   },
   'open:external': (url) => /^https:\/\//.test(url) && shell.openExternal(url),
+  'usage:summary': (days) => usageSummary({days: Number(days) || 7}),
+  'higgsfield:status': async () => (await higgsfield()).status(),
+  'higgsfield:connect': async () => {
+    const hf = await higgsfield();
+    const s = await hf.login();
+    await dumpHiggsfieldTools();
+    logAction({agent: 'You', kind: 'note', detail: `Connected Higgsfield (${s.tools.length} tools${s.credits != null ? `, ${s.credits} credits` : ''})`});
+    return s;
+  },
+  'higgsfield:refresh': async () => {
+    const hf = await higgsfield();
+    const s = await hf.refresh();
+    await dumpHiggsfieldTools();
+    return s;
+  },
+  'higgsfield:disconnect': async () => (await higgsfield()).logout(),
 };
 
 for (const [ch, fn] of Object.entries(handlers))

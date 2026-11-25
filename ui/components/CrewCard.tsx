@@ -7,11 +7,11 @@ import type {Member} from './Roster';
 // What each agent is, at a glance: a class badge, the abilities it can use and how its model trades speed for depth.
 const CLASS: Record<Role, string> = {orchestrator: 'Producer', director: 'Reel lead', builder: 'Motion', reviewer: 'QA', editor: 'Editor', scout: 'Breakdown', specialist: 'On demand', music: 'Music', soundtrack: 'Music'};
 const ROLE_CAPS: Record<Role, string[]> = {
-  orchestrator: ['timeline', 'vision', 'audio', 'motion', 'product', 'research'],
-  director: ['vision', 'motion'],
+  orchestrator: ['timeline', 'vision', 'audio', 'motion', 'product', 'research', 'generate'],
+  director: ['vision', 'motion', 'generate'],
   builder: ['motion'],
   reviewer: ['vision'],
-  editor: ['timeline', 'vision', 'audio', 'motion', 'product'],
+  editor: ['timeline', 'vision', 'audio', 'motion', 'product', 'generate'],
   scout: ['vision', 'research'],
   music: ['vision', 'research'],
   soundtrack: ['audio', 'timeline'],
@@ -24,6 +24,7 @@ export const CAP_META: Record<string, {icon: IconName; label: string}> = {
   motion: {icon: 'shapes', label: 'Motion graphics'},
   product: {icon: 'image', label: 'Cutouts'},
   research: {icon: 'search', label: 'Web research'},
+  generate: {icon: 'sparkles', label: 'AI generation (Higgsfield)'},
 };
 // speed / depth out of 5, from the model it runs on
 const meters = (model?: string) => {

@@ -26,8 +26,21 @@ function ensurePlugin() {
 // name/description from SKILL.md frontmatter
 export function readSkillMeta(file) {
   const text = fs.readFileSync(file, 'utf8');
-  const fm = text.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
-  const get = (k) => fm.match(new RegExp(`^${k}:\\s*(.+)$`, 'm'))?.[1].trim().replace(/^["']|["']$/g, '');
+  const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? '';
+  const get = (k) => {
+    const m = fm.match(new RegExp(`^${k}:[ \\t]*(.*)$`, 'm'));
+    if (!m) return undefined;
+    const v = m[1].trim();
+    // YAML block scalars (description: > or |): the value is the indented lines that follow
+    if (/^[>|][-+]?$/.test(v) || v === '') {
+      const rest = fm.slice(m.index + m[0].length).split(/\r?\n/).slice(1);
+      const lines = [];
+      for (const l of rest) if (/^\s+\S/.test(l) || (!l.trim() && lines.length)) lines.push(l.trim());
+      else break;
+      return lines.join(' ').replace(/\s+/g, ' ').trim() || undefined;
+    }
+    return v.replace(/^["']|["']$/g, '');
+  };
   return {name: get('name'), description: get('description') ?? text.replace(/^---[\s\S]*?---/, '').trim().split('\n').find(Boolean)?.slice(0, 200) ?? ''};
 }
 
@@ -106,18 +119,22 @@ const EDIT = ['video-editing', 'social-formats', 'herk-short-form-edit', 'herk-e
 const STORY = ['social-formats', 'video-editing', 'reel-breakdown', 'herk-video-storytelling', 'herk-short-form-video', 'herk-style-library', 'video-talkcraft', 'video-shotcraft', 'anything2explainer', 'animated-shorts', 'openmontage-create-video', 'motion-design'];
 const MUSIC = ['openmontage-music', 'openmontage-music-to-video', 'herk-hyperframes-video-beats'];
 const RESEARCH = ['reel-breakdown', 'social-formats', 'herk-style-library', 'video-editing'];
+// generative skills that run on the user's Higgsfield account
+const GENERATE = ['stickman-story-shorts', 'higgsfield-generate'];
+// skills that are only offered while their connector is live
+export const NEEDS = Object.fromEntries(GENERATE.map((n) => [n, 'higgsfield']));
 export const ROLE_SKILLS = {
-  orchestrator: ['social-formats', 'reel-breakdown', 'herk-make-a-video', 'openmontage-create-video'],
-  director: STORY,
+  orchestrator: ['social-formats', 'reel-breakdown', 'herk-make-a-video', 'openmontage-create-video', ...GENERATE],
+  director: [...STORY, ...GENERATE],
   builder: MOTION,
   reviewer: ['motion-design', 'remotion-best-practices', 'hyperframes-motion-doctrine'],
-  editor: EDIT,
+  editor: [...EDIT, ...GENERATE],
   scout: RESEARCH,
   music: MUSIC,
   soundtrack: [...MUSIC, 'openmontage-sound-effects'],
 };
 // specialists get the skills of what they can do
-const CAP_SKILLS = {timeline: EDIT, motion: MOTION, audio: [...MUSIC, 'openmontage-sound-effects'], research: RESEARCH, vision: RESEARCH, product: ['motion-design', 'remotion-scenes']};
+const CAP_SKILLS = {timeline: EDIT, motion: MOTION, audio: [...MUSIC, 'openmontage-sound-effects'], research: RESEARCH, vision: RESEARCH, product: ['motion-design', 'remotion-scenes'], generate: GENERATE};
 export function skillsFor(role, capabilities) {
   if (role === 'specialist') return [...new Set((capabilities ?? []).flatMap((c) => CAP_SKILLS[c] ?? []))];
   return ROLE_SKILLS[role] ?? null; // null: an unknown role gets everything
@@ -125,10 +142,55 @@ export function skillsFor(role, capabilities) {
 // For the Settings list: which agents are offered a skill.
 export const rolesUsing = (name) => Object.entries(ROLE_SKILLS).filter(([, l]) => l.includes(name)).map(([r]) => r);
 
-export function skillOptions(disabled = [], {role, capabilities} = {}) {
-  const all = listSkills();
+// ---- routing: offer each job only the skills that match it ----
+// Measured in the activity log: agents offered 6-13 skills loaded one in ~1 of 400 tool calls, while every offered
+// description rode along on every request. So each job now gets at most MAX_ROUTED skills, ranked by how well the
+// skill's name and description match the job's own words; a skill the user names in the request always comes first.
+export const MAX_ROUTED = 2;
+const STOP = new Set('the and for with that this from into your you are not but all any can its use using used make made when what who how one two per each them they then than out our has have was were will just like more most some only also very about over under onto off get got via etc video videos clip clips scene scenes shot shots skill skills user users agent agents work job jobs need needs want wants should would could does done'.split(' '));
+const stem = (w) => w.replace(/(ies|es|s|ing|ed)$/, '');
+export const words = (s) => new Set((String(s ?? '').toLowerCase().match(/[a-z][a-z0-9]{2,}/g) ?? []).filter((w) => !STOP.has(w)).map(stem));
+
+// English routing words for skills whose descriptions are terse or not in English
+const TAGS = {
+  'motion-design': 'title titles headline logo kinetic typography type easing timing transition lower third callout reveal animate',
+  'bang-motion': 'cinematic promo opener intro bumper kinetic typography explainer trailer launch',
+  'anything2explainer': 'explainer science topic chapter chapters narrated voiceover education diagram',
+  'remotion-markup': 'html css layout text effects animation',
+  'remotion-multimedia': 'video audio media frames decode',
+  'animated-shorts': 'cartoon story character animated short vertical narrated',
+  'openmontage-d3-viz': 'chart graph data visualisation bar line pie stat numbers',
+  'stickman-story-shorts': 'stickman stick figure cartoon story short narrated script character 2d 3d animation higgsfield',
+  'higgsfield-generate': 'generate image video ai higgsfield kling veo seedance nano banana broll b-roll footage shot keyframe',
+};
+// always offered to a role (they are about this app's own scene format)
+const PINNED = {builder: ['remotion-scenes']};
+
+export function rankSkills(skills, text, max = MAX_ROUTED) {
+  const job = words(text);
+  const lower = String(text ?? '').toLowerCase();
+  if (!job.size) return [];
+  const scored = skills.map((s) => {
+    const named = lower.includes(s.name.toLowerCase()) || lower.includes(s.name.replace(/-/g, ' ').toLowerCase());
+    const nameHits = [...words(s.name.replace(/-/g, ' '))].filter((w) => job.has(w)).length;
+    const descHits = [...words(`${s.description} ${TAGS[s.name] ?? ''}`)].filter((w) => job.has(w)).length;
+    return {s, named, score: (named ? 100 : 0) + nameHits * 3 + descHits};
+  });
+  // a match needs the user's naming or real overlap, not one shared common word
+  return scored.filter((x) => x.named || x.score >= 3).sort((a, b) => b.score - a.score).slice(0, max).map((x) => x.s);
+}
+
+// topic: the job's own text (brief, instruction, task). Without one, the role's full list is offered as before.
+export function skillOptions(disabled = [], {role, capabilities, topic, requires = {}} = {}) {
+  const all = listSkills().filter((s) => !disabled.includes(s.id));
   const allowed = role ? skillsFor(role, capabilities) : null;
-  const ids = all.filter((s) => !s.builtin || !allowed || allowed.includes(s.name)).map((s) => s.id).filter((id) => !disabled.includes(id));
+  // skills that need a connector (e.g. Higgsfield) are only offered while it is connected
+  let pool = all.filter((s) => (!s.builtin || !allowed || allowed.includes(s.name)) && (!NEEDS[s.name] || requires[NEEDS[s.name]]));
+  if (topic !== undefined) {
+    const pinned = pool.filter((s) => s.builtin && (PINNED[role] ?? []).includes(s.name));
+    pool = [...pinned, ...rankSkills(pool.filter((s) => !pinned.includes(s)), topic)];
+  }
+  const ids = pool.map((s) => s.id);
   if (!ids.length) return {};
   const plugins = [builtinDir, pluginDir].filter((d) => fs.existsSync(path.join(d, '.claude-plugin', 'plugin.json'))).map((p) => ({type: 'local', path: p}));
   return {plugins, skills: ids};

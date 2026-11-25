@@ -715,7 +715,7 @@ function Inspector({agents, onNewAgent, onEditAgent, onKeep, n, meta, media, sty
           <label className="cv-f"><span>Expertise</span>{ta('expertise', 'Who it is and how it judges: background, standards, what great looks like', 4)}</label>
           <button className="ghost small" onClick={onKeep} title="Save this specialist as one of your @agents so any pipeline can reuse it"><Icon name="smile" size={12} /> Save as my agent</button>
           <div className="cv-f"><span>Can</span>
-            <div className="cv-caps">{['research', 'vision', 'audio', 'timeline', 'motion', 'product'].map((c) => {
+            <div className="cv-caps">{['research', 'vision', 'audio', 'timeline', 'motion', 'product', 'generate'].map((c) => {
               const on = (d.capabilities ?? ['vision', 'timeline']).includes(c);
               return <label key={c}><input type="checkbox" checked={on} onChange={() => onChange({capabilities: on ? (d.capabilities ?? ['vision', 'timeline']).filter((x: string) => x !== c) : [...(d.capabilities ?? ['vision', 'timeline']), c]})} /> {c}</label>;
             })}</div>
