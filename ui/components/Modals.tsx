@@ -168,6 +168,7 @@ const ROLE_JOB: Record<Role, string> = {
   music: 'Researches what the soundtrack should be',
   soundtrack: 'Finds a free licensed track and lays it in',
   visual: 'Picks the signature frames: impact, aura, slides, 3D titles',
+  slop: 'Checks every result for AI slop and fixes it',
 };
 
 function CopyCmd({cmd}: {cmd: string}) {
@@ -327,7 +328,7 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
   const needsSecret = mode !== 'local' && !secret && !(hasSecret && mode === savedMode);
   const save = async () => {
     await run(call('auth:set', {mode, secret: secret || undefined}));
-    if (settings) await run(saveSettings({concurrency: settings.concurrency, models: settings.models}));
+    if (settings) await run(saveSettings({concurrency: settings.concurrency, models: settings.models, slopAuto: settings.slopAuto !== false}));
     setHasSecret(mode !== 'local' && (secret ? true : hasSecret && mode === savedMode));
     setSavedMode(mode);
     setSecret('');
@@ -438,6 +439,10 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
                     <span>{settings.concurrency}</span>
                     <button disabled={settings.concurrency >= 8} onClick={() => setSettings({...settings, concurrency: settings.concurrency + 1})}><Icon name="plus" size={12} /></button>
                   </div>
+                </div>
+                <div className="role-row parallel">
+                  <div className="role-info"><b>Slop Killer after every job</b><span className="muted small">Free code checks after each agent run; the agent looks and fixes when they find slop, and after every full video.</span></div>
+                  <input type="checkbox" checked={settings.slopAuto !== false} onChange={(e) => setSettings({...settings, slopAuto: e.target.checked})} />
                 </div>
                 <p className="muted small hint">Any model can do any job. Opus gives the best results; Sonnet and Haiku are faster and use less of your plan. Fable needs usage credits on Pro and Max plans: if your plan can't run it, agents switch to Opus on their own.</p>
               </>

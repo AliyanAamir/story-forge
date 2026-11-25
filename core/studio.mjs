@@ -6,7 +6,8 @@ import {createSdkMcpServer, tool} from '@anthropic-ai/claude-agent-sdk';
 import {z} from 'zod';
 import * as T from './timeline.mjs';
 import * as P from './project.mjs';
-import {director, worker, reviewer, editor, orchestrator, specialist, musicResearcher, soundtrackFinder, directorLead, visualDirector, MODELS} from './agent.mjs';
+import {director, worker, reviewer, editor, orchestrator, specialist, musicResearcher, soundtrackFinder, directorLead, visualDirector, slopKiller, MODELS} from './agent.mjs';
+import {lintProject} from './slop.mjs';
 import * as M from './music.mjs';
 import {inspectMedia, watchTimeline} from './analyze.mjs';
 import {transcribe, matchScript, cachedWords} from './transcribe.mjs';
@@ -35,9 +36,9 @@ import {matteClip} from './matte.mjs';
 import {renderClipFrames, renderProject, exportStill, renderStills} from './render.mjs';
 
 // role -> model id; Builders use the agent module's 'worker' default
-export const ROLE_MODELS = {orchestrator: MODELS.orchestrator, director: MODELS.director, reviewer: MODELS.reviewer, builder: MODELS.worker, editor: MODELS.editor, scout: MODELS.reviewer, specialist: MODELS.specialist, music: MODELS.music, soundtrack: MODELS.soundtrack, visual: MODELS.visual};
+export const ROLE_MODELS = {orchestrator: MODELS.orchestrator, director: MODELS.director, reviewer: MODELS.reviewer, builder: MODELS.worker, editor: MODELS.editor, scout: MODELS.reviewer, specialist: MODELS.specialist, music: MODELS.music, soundtrack: MODELS.soundtrack, visual: MODELS.visual, slop: MODELS.slop};
 
-const ROLE_COLORS = {orchestrator: '#f783ac', director: '#ff6b6b', reviewer: '#22b8cf', editor: '#4dabf7', scout: '#51cf66', music: '#ff922b', soundtrack: '#20c997', visual: '#e599f7'};
+const ROLE_COLORS = {orchestrator: '#f783ac', director: '#ff6b6b', reviewer: '#22b8cf', editor: '#4dabf7', scout: '#51cf66', music: '#ff922b', soundtrack: '#20c997', visual: '#e599f7', slop: '#ff8787'};
 const CUSTOM_COLORS = ['#f06595', '#ff922b', '#94d82d', '#b197fc', '#20c997', '#e599f7'];
 const nameHash = (name) => [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 const ok = (data) => ({content: [{type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data)}]});
@@ -71,6 +72,8 @@ async function pool(items, limit, fn) {
 
 // jobs that can pick up where a stopped run left off (they work on the timeline and can check what is done)
 const CONTINUABLE = new Set(['orchestrate', 'edit', 'specialist', 'visual']);
+// jobs the Slop Killer always checks with eyes; smaller jobs only when the free lint finds something
+const DEEP_CHECK = new Set(['orchestrate', 'direct', 'build', 'visual']);
 const legacyJob = (a) => {
   const task = a.purpose?.trim();
   if (!task) return undefined;
@@ -99,7 +102,8 @@ export class Studio extends EventEmitter {
     this.rules = {}; // role -> the user's extra rules for that built-in agent
     this.abort = new AbortController();
     this.projectName = path.basename(dir);
-    this.visualProvider = 'local'; // where product/generated visuals come from (core/visuals.mjs)
+    this.visualProvider = 'local';
+    this.slopAuto = true; // the Slop Killer checks after every top-level agent job (Settings) // where product/generated visuals come from (core/visuals.mjs)
     // batches of work fired from the UI queue up per lane: agent runs edit one timeline so they go one by one
     this.queue = new JobQueue({agents: 1, export: 1, cutout: 1, import: 2, scout: 2});
     this.queue.on('change', (jobs) => this.emit('queue', jobs));
@@ -607,6 +611,7 @@ export class Studio extends EventEmitter {
     if (kind === 'soundtrack') return this.soundtrack(args);
     if (kind === 'direct') return this.directReel(args);
     if (kind === 'visual') return this.visualDirect(args);
+    if (kind === 'slop') return this.slopKill(args);
     throw new Error(`Unknown job ${kind}`);
   }
 
@@ -907,7 +912,15 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   }
 
   // Builders (Opus) make the approved shots in parallel, the Reviewer (Fable) audits them, builders fix once.
-  async build({plan, at}) {
+  // every top-level build ends with the Slop Killer's check (afterJob skips nested runs)
+  async build(args = {}) {
+    const r = await this.buildRun(args);
+    await this.afterJob('build', args);
+    return r;
+  }
+
+  async buildRun({plan, at}) {
+    // (parent, when a Director started it, is read by build() for the slop check)
     let start = at ?? T.projectDuration(this.project);
     const shots = plan.shots.map((s) => ({...s, name: s.name.replace(/[^A-Za-z0-9]/g, '') || 'Scene'}));
     this.apply((p) => {
@@ -1577,7 +1590,14 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   }
 
   // Editor (Opus) edits the timeline through tools, sees the media and its own cut, and can spawn builders for new motion graphics.
-  async edit({instruction, selection = [], directions = [], persona, assets: srcs = [], parent}) {
+  // every top-level edit ends with the Slop Killer's check (afterJob skips nested runs)
+  async edit(args = {}) {
+    const r = await this.editRun(args);
+    await this.afterJob('edit', args);
+    return r;
+  }
+
+  async editRun({instruction, selection = [], directions = [], persona, assets: srcs = [], parent}) {
     const assets = this.resolveAssets(srcs);
     const agent = this.spawn('editor', persona?.name ?? 'Editor', {parent, purpose: instruction.slice(0, 4000)});
     if (persona?.model) agent.model = persona.model;
@@ -1822,7 +1842,14 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   }
 
   // The Visual Director: looks at the whole cut and decides which frames get which treatment.
-  async visualDirect({task, directions = [], parent}) {
+  // every top-level visual ends with the Slop Killer's check (afterJob skips nested runs)
+  async visualDirect(args = {}) {
+    const r = await this.visualDirectRun(args);
+    await this.afterJob('visual', args);
+    return r;
+  }
+
+  async visualDirectRun({task, directions = [], parent}) {
     const agent = this.spawn('visual', 'Visual Director', {parent, purpose: task.slice(0, 4000)});
     this.retryable(agent, () => this.visualDirect({task, directions}), {kind: 'visual', args: {task, directions}});
     const look = ['inspect_media', 'transcribe_media', 'watch_timeline', 'find_moments', 'pick_highlights'];
@@ -1843,8 +1870,67 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     }
   }
 
+  // ---- AI Slop Killer: the free lint, then (when needed) an agent that looks and fixes at once ----
+  slopLint() {
+    return lintProject(this.dir, this.project);
+  }
+
+  // After a top-level job: always lint; run the agent when the lint finds slop, or after big jobs to check by eye.
+  async afterJob(kind, {parent} = {}) {
+    if (parent || !this.slopAuto || this.slopRunning || this.closed || this.abort.signal.aborted) return;
+    if (!this.project.clips.length) return;
+    const findings = this.slopLint();
+    if (!findings.length && !DEEP_CHECK.has(kind)) return void this.log({agent: 'Slop Killer', role: 'slop', kind: 'note', detail: `Clean after ${kind} (lint)`});
+    try {
+      await this.slopKill({reason: `${kind} finished`, findings});
+    } catch {
+      // shown on its card; a failed check never fails the job it followed
+    }
+  }
+
+  async slopKill({reason = 'a manual check', findings, parent} = {}) {
+    if (this.slopRunning) return {findings: [], summary: 'A slop check is already running'};
+    this.slopRunning = true;
+    const agent = this.spawn('slop', 'Slop Killer', {parent, purpose: reason});
+    this.retryable(agent, () => this.slopKill({reason}), {kind: 'slop', args: {reason}});
+    const found = findings ?? this.slopLint();
+    if (found.length) this.update(agent, {type: 'text', text: `Lint found ${found.length}: ${[...new Set(found.map((f) => f.rule))].join(', ')}`});
+    const pending = [];
+    const pick = (list, names) => list.filter((t) => names.includes(t.name));
+    const tools = this.withUser(agent, [
+      ...pick(this.timelineTools(agent, {pending}), ['get_timeline', 'update_clip', 'delete_clips']),
+      ...pick(this.motionTools(agent, {pending}), ['get_scene_text', 'edit_scene_text', 'revise_motion_graphic']),
+      ...pick(this.finishTools(agent), ['set_look']),
+      ...pick(this.visualTools(agent), ['clear_fx']),
+      ...pick(this.visionTools(agent), ['watch_timeline']),
+    ]);
+    const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools});
+    try {
+      const r = await this.drive(agent, slopKiller({...this.common(agent, reason), model: agent.model, rules: this.rules.slop, reason, findings: found, timeline: T.describe(this.project), mcpServers: {studio: server}, mcpTools: tools.map((t) => `mcp__studio__${t.name}`)}), (e) => {
+        // scene files it edits directly reach the preview at once
+        if (/^(Edit|Write)$/.test(e.tool) && /scenes\//.test(e.file)) (P.syncScenes(this.dir), this.emit('scenes'));
+      });
+      const out = r.output ?? {findings: [], summary: r.text ?? ''};
+      for (const f of out.findings) this.log({agent: agent.name, agentId: agent.id, role: 'slop', kind: 'note', detail: `${f.action}: ${f.where} — ${f.slop}${f.how ? ` (${f.how})` : ''}`});
+      return out;
+    } finally {
+      await Promise.allSettled(pending);
+      P.syncScenes(this.dir);
+      this.emit('scenes');
+      await P.commit(this.dir, `Slop Killer: ${reason.slice(0, 60)}`);
+      this.slopRunning = false;
+    }
+  }
+
   // The Director in charge of the reel: it makes the creative calls and runs the Editor, the Builders and the music team.
-  async directReel({brief, tasks = [], directions = [], assets: srcs = [], parent}) {
+  // every top-level direct ends with the Slop Killer's check (afterJob skips nested runs)
+  async directReel(args = {}) {
+    const r = await this.directReelRun(args);
+    await this.afterJob('direct', args);
+    return r;
+  }
+
+  async directReelRun({brief, tasks = [], directions = [], assets: srcs = [], parent}) {
     const agent = this.spawn('director', 'Director', {parent, purpose: brief.slice(0, 4000)});
     this.retryable(agent, () => this.directReel({brief, tasks, directions, assets: srcs}), {kind: 'direct', args: {brief, tasks, directions, assets: srcs}});
     const assets = this.resolveAssets(srcs);
@@ -1867,7 +1953,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         title: z.string(), style: z.string().describe('The unified style: palette (hex), fonts, motion language, finish'), shots: z.array(shot).min(1), at: z.number().int().min(0).optional(),
       }, guard(async ({title, style, shots, at}) => {
         say(`Briefing Builders on ${shots.length} scenes…`);
-        await this.build({plan: {title, style, shots, assets: allSrcs()}, at});
+        await this.build({plan: {title, style, shots, assets: allSrcs()}, at, parent: agent});
         return {built: shots.map((s) => s.name), timeline: JSON.parse(T.describe(this.project))};
       })),
       tool('edit_timeline', 'The Editor cuts and assembles the timeline to your brief (moments, trims, order, text, transitions, effects, voice-over placement, fillers, beat sync, reframing) and watches its own cut.', {instruction: z.string()}, guard(async ({instruction}) => {
@@ -1904,7 +1990,14 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
 
   // Orchestrate: one master agent drives the whole team toward a goal, with no approval steps.
   // It can look at media and its own cut, and create any specialist it needs on the fly.
-  async orchestrate({goal, directions = [], assets: srcs = []}) {
+  // every top-level orchestrate ends with the Slop Killer's check (afterJob skips nested runs)
+  async orchestrate(args = {}) {
+    const r = await this.orchestrateRun(args);
+    await this.afterJob('orchestrate', args);
+    return r;
+  }
+
+  async orchestrateRun({goal, directions = [], assets: srcs = []}) {
     const agent = this.spawn('orchestrator', 'Orchestrator', {purpose: goal.slice(0, 4000)});
     this.retryable(agent, () => this.orchestrate({goal, directions, assets: srcs}), {kind: 'orchestrate', args: {goal, directions, assets: srcs}});
     const assets = this.resolveAssets(srcs);

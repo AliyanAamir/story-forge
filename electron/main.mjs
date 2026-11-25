@@ -119,7 +119,7 @@ const dumpHiggsfieldTools = async () => {
 const AGENT_CAPS = ['research', 'vision', 'audio', 'timeline', 'motion', 'product', 'generate'];
 function cleanAgent({name, instructions, model, capabilities} = {}) {
   if (!/^[A-Za-z][\w-]{1,23}$/.test(name ?? '')) throw new Error('Agent names start with a letter and use letters, numbers, - or _ (2-24 characters)');
-  if (['director', 'editor', 'scout', 'builder', 'reviewer', 'orchestrator', 'specialist', 'music', 'soundtrack', 'visual'].includes(name.toLowerCase())) throw new Error(`@${name} is a built-in agent`);
+  if (['director', 'editor', 'scout', 'builder', 'reviewer', 'orchestrator', 'specialist', 'music', 'soundtrack', 'visual', 'slop'].includes(name.toLowerCase())) throw new Error(`@${name} is a built-in agent`);
   if (!String(instructions ?? '').trim()) throw new Error('Describe what the agent should do');
   if (!AVAILABLE_MODELS.includes(model)) throw new Error('Pick a model');
   const caps = Array.isArray(capabilities) ? [...new Set(capabilities.filter((c) => AGENT_CAPS.includes(c)))] : undefined;
@@ -127,7 +127,7 @@ function cleanAgent({name, instructions, model, capabilities} = {}) {
 }
 
 // ---- settings: parallelism and the model each agent role runs on ----
-const ROLES = ['orchestrator', 'director', 'builder', 'reviewer', 'editor', 'scout', 'specialist', 'music', 'soundtrack', 'visual'];
+const ROLES = ['orchestrator', 'director', 'builder', 'reviewer', 'editor', 'scout', 'specialist', 'music', 'soundtrack', 'visual', 'slop'];
 const writeSettings = (s) => fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2));
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function readSettings() {
@@ -135,7 +135,7 @@ function readSettings() {
   try {
     s = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
   } catch {}
-  return {concurrency: s.concurrency ?? 3, models: s.models ?? {}, customAgents: s.customAgents ?? [], disabledSkills: s.disabledSkills ?? [], rules: s.rules ?? {}};
+  return {concurrency: s.concurrency ?? 3, models: s.models ?? {}, customAgents: s.customAgents ?? [], disabledSkills: s.disabledSkills ?? [], rules: s.rules ?? {}, slopAuto: s.slopAuto !== false};
 }
 function applySettings() {
   if (!studio) return;
@@ -143,6 +143,7 @@ function applySettings() {
   studio.concurrency = s.concurrency;
   studio.disabledSkills = s.disabledSkills;
   studio.rules = s.rules;
+  studio.slopAuto = s.slopAuto;
   for (const r of ROLES) if (s.models[r]) studio.models[r] = s.models[r];
 }
 
@@ -247,6 +248,7 @@ const handlers = {
   // the music team on its own: research the soundtrack, find a free licensed track, lay it in
   'agent:soundtrack': ({brief, directions, commercial} = {}) => agentJob(`Soundtrack: ${clip(brief || 'find the right track')}`, () => need().soundtrack({task: String(brief || 'Research and lay in the right soundtrack for this video.'), directions: Array.isArray(directions) ? directions : [], commercial: commercial !== false})),
   // the Visual Director on its own: signature frame treatments across the current cut
+  'agent:slop': ({note} = {}) => agentJob('Slop Killer', () => need().slopKill({reason: note?.trim() ? `the user asked: ${String(note).slice(0, 2000)}` : 'a manual check by the user'})),
   'agent:visual': ({brief, directions} = {}) => agentJob(`Visual Director: ${clip(brief || 'signature frames')}`, () => need().visualDirect({task: String(brief || 'Pick and apply the signature frames for this cut.'), directions: Array.isArray(directions) ? directions : []})),
   // the words inside a motion graphic, edited in place
   'scene:texts': (clipId) => need().sceneTexts(String(clipId)),
@@ -532,8 +534,9 @@ Rules: wires go from earlier to later steps, never in a loop. Mark the inputs th
     const s = readSettings();
     return {...s, models: {...ROLE_MODELS, ...s.models}, available: AVAILABLE_MODELS};
   },
-  'settings:set': ({concurrency, models} = {}) => {
+  'settings:set': ({concurrency, models, slopAuto} = {}) => {
     const s = readSettings();
+    if (typeof slopAuto === 'boolean') s.slopAuto = slopAuto;
     if (Number.isInteger(concurrency)) s.concurrency = Math.min(8, Math.max(1, concurrency));
     if (models && typeof models === 'object') for (const r of ROLES) if (AVAILABLE_MODELS.includes(models[r])) s.models[r] = models[r];
     writeSettings(s);

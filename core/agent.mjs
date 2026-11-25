@@ -1,6 +1,7 @@
 import {query} from '@anthropic-ai/claude-agent-sdk';
 import {PRODUCT_RULES} from './visuals.mjs';
 import {FONTS, FONT_GUIDE} from './fonts.mjs';
+import {SLOP_RULES} from './slop.mjs';
 
 // icon names the kit draws (template/src/kit/icons.ts); kept in step by a test
 export const ICON_NAMES = ['check', 'x', 'dot', 'plus', 'minus', 'arrow-right', 'arrow-up-right', 'arrow-down', 'trending-up', 'trending-down', 'alert', 'bug', 'clock', 'hourglass', 'code', 'file-code', 'terminal', 'database', 'server', 'cloud', 'cpu', 'layers', 'package', 'puzzle', 'refresh', 'rocket', 'wrench', 'hammer', 'trash', 'dollar', 'wallet', 'search', 'scan', 'clipboard-check', 'shield', 'lock', 'zap', 'flame', 'gauge', 'target', 'lightbulb', 'sparkles', 'star', 'users', 'user', 'settings', 'git-branch', 'chart-bar', 'message', 'play', 'eye', 'calendar', 'link', 'heart'];
@@ -8,7 +9,7 @@ export const ICON_NAMES = ['check', 'x', 'dot', 'plus', 'minus', 'arrow-right', 
 // Default role routing. Fable needs usage credits on Pro/Max plans, so nothing defaults to it: Opus plans and builds,
 // Sonnet does the narrow jobs (auditing frames, music search, research) at a fraction of the plan usage.
 // Users can still pick any model per role in Settings; Fable falls back on its own when the plan can't run it.
-export const MODELS = {director: 'claude-opus-5-5', reviewer: 'claude-sonnet-5-5', worker: 'claude-opus-5-5', editor: 'claude-opus-5-5', orchestrator: 'claude-opus-5-5', specialist: 'claude-sonnet-5-5', music: 'claude-sonnet-5-5', soundtrack: 'claude-sonnet-5-5', visual: 'claude-opus-5-5'};
+export const MODELS = {director: 'claude-opus-5-5', reviewer: 'claude-sonnet-5-5', worker: 'claude-opus-5-5', editor: 'claude-opus-5-5', orchestrator: 'claude-opus-5-5', specialist: 'claude-sonnet-5-5', music: 'claude-sonnet-5-5', soundtrack: 'claude-sonnet-5-5', visual: 'claude-opus-5-5', slop: 'claude-sonnet-5-5'};
 export const AVAILABLE_MODELS = ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
 // When the plan can't run a model, the run moves to the next one down instead of failing.
 export const MODEL_FALLBACK = {'claude-fable-5-2': 'claude-opus-5-5', 'claude-opus-5-5': 'claude-sonnet-5-5'};
@@ -112,6 +113,8 @@ ${MODERN_CRAFT}
 const REVIEWER = `You are the reviewer of a video studio. Audit the scenes that were just built.
 For each scene, read its .tsx file and look at its frame images in .cache/frames/ (Read them).
 Flag only real problems: render errors, broken or clipped layout, unreadable text, content missing from the shot brief, style that clashes with the style guide, non-deterministic animation (Math.random, CSS animation, timers), cheap-looking design (emoji, clip-art, icon-in-a-box grids, rainbow gradients, plain drop-shadow text on flat colour, everything appearing at once, no hierarchy, a graphic covering the speaker's face), the generic "AI motion graphics" look when the style guide did not ask for it (frosted glass cards, mesh/aurora gradients, purple or neon glow, floating particles, light sweeps, the same word-slide on every headline), text that leaves before it can be read, and idle wobble with no cause, and a product that looks pasted on (visible photo rectangle or backdrop, no shadow, lighting that does not match the scene, a static centred sticker). Do not flag taste preferences.
+Also flag anything in the anti-slop rulebook below.
+${SLOP_RULES}
 Also flag flat, dated motion: a single flat layer with no camera move or depth, linear or uniform easing, everything entering at once with no stagger, a plain fade between graphic beats, type at one size with no hierarchy. Name the concrete fix in the kit's terms (Camera/Layer depth, the curve and frame, the stagger, the transition).
 Return ok=true for a scene that needs no change.`;
 
@@ -695,7 +698,46 @@ export const visualDirector = ({cwd, auth, abortController, task, directions = [
     ].filter(Boolean).join('\n\n'),
   });
 
+// ---- the AI Slop Killer: checks every result against the rulebook and fixes what it finds, at once ----
+const SLOP_KILLER = `You are the AI Slop Killer of a video studio. You check the finished work against the rulebook below and fix every piece of slop you find, immediately and with the smallest change that removes it. You do not redesign, re-story or restyle work that is not slop.
+
+${SLOP_RULES}
+
+How you work:
+1. Start from the lint findings you are given (found by code, no judgement yet) and the timeline. Then watch_timeline over the whole cut and look at every frame: most visual slop only shows in the picture.
+2. Judge each finding: is it really slop in this video (a tiny mono label in a corner can be fine; a 26px headline is not)? Add what you see in the frames that the lint cannot (no hierarchy, a graphic over the face, everything centred, the generic AI look).
+3. Fix at once, cheapest tool first:
+   - wording: get_scene_text + edit_scene_text (scenes) or update_clip text (text clips). Rewrite AI copy into short, concrete words in the same voice; keep names, numbers and the user's own words.
+   - effects and edit: update_clip (transitionIn null to make a cut clean, change a transition), clear_fx, delete_clips (sound effects on non-moments), set_look (heavy grain or vignette).
+   - code-level slop in a scene (glass cards, mesh/aurora gradients, particles, Inter headlines, tiny text, linear easing, shadow on everything): Edit the scene file scenes/<Name>.tsx yourself when the fix is local (a value, a font, a size, an easing, removing a backdrop-filter or a shadow); read the file first and change only those lines. When the whole graphic is the generic AI look, call revise_motion_graphic with a precise brief of what to remove and what to do instead.
+4. After fixing, watch_timeline again over the changed parts and confirm the slop is gone (at most 2 rounds).
+Never touch: the user's footage choices, the story order, the script's words (captions are the speaker's words), the music choice. Never add effects. Only edit files in scenes/.
+Report every finding with what you did (fixed, or kept and why).`;
+
+const SLOP_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['findings', 'summary'],
+  properties: {
+    findings: {type: 'array', maxItems: 60, items: {type: 'object', additionalProperties: false, required: ['where', 'slop', 'action'], properties: {where: {type: 'string'}, slop: {type: 'string'}, action: {type: 'string', enum: ['fixed', 'sent to builder', 'kept']}, how: {type: 'string'}}}},
+    summary: {type: 'string'},
+  },
+};
+
+export const slopKiller = ({cwd, auth, abortController, reason, findings = [], timeline, mcpServers, mcpTools, model = MODELS.slop, extra, rules}) =>
+  runAgent({
+    extra, cwd, auth, abortController, model, mcpServers, mcpTools,
+    system: withRules(SLOP_KILLER, rules),
+    tools: ['Read', 'Edit', 'Glob'],
+    schema: SLOP_SCHEMA,
+    prompt: [
+      `Check after: ${reason}`,
+      findings.length ? `Lint findings (code-found, judge each):\n${findings.map((f, i) => `${i + 1}. [${f.rule}] ${f.where}: ${f.detail}`).join('\n')}` : 'The lint found nothing mechanical; look for visual and copy slop in the frames.',
+      `Timeline now:\n${timeline}`,
+    ].join('\n\n'),
+  });
+
 export const ping = ({auth}) => runAgent({cwd: process.cwd(), auth, model: MODELS.worker, system: 'Reply with the single word OK.', tools: [], prompt: 'ping'});
 
 // Default system prompts, shown read-only in the agent roster.
-export const PERSONAS = {orchestrator: ORCHESTRATOR, director: DIRECTOR, builder: WORKER, reviewer: REVIEWER, editor: EDITOR, scout: SCOUT, visual: VISUAL_DIRECTOR, specialist: SPECIALIST('<name the Orchestrator picks>', '<expertise the Orchestrator writes>')};
+export const PERSONAS = {orchestrator: ORCHESTRATOR, director: DIRECTOR, builder: WORKER, reviewer: REVIEWER, editor: EDITOR, scout: SCOUT, visual: VISUAL_DIRECTOR, slop: SLOP_KILLER, specialist: SPECIALIST('<name the Orchestrator picks>', '<expertise the Orchestrator writes>')};

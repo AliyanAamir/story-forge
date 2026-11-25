@@ -5,7 +5,7 @@ import {Icon, IconName} from './Icon';
 import type {Member} from './Roster';
 
 // What each agent is, at a glance: a class badge, the abilities it can use and how its model trades speed for depth.
-const CLASS: Record<Role, string> = {orchestrator: 'Producer', director: 'Reel lead', builder: 'Motion', reviewer: 'QA', editor: 'Editor', scout: 'Breakdown', specialist: 'On demand', music: 'Music', soundtrack: 'Music', visual: 'Frames'};
+const CLASS: Record<Role, string> = {orchestrator: 'Producer', director: 'Reel lead', builder: 'Motion', reviewer: 'QA', editor: 'Editor', scout: 'Breakdown', specialist: 'On demand', music: 'Music', soundtrack: 'Music', visual: 'Frames', slop: 'QA'};
 const ROLE_CAPS: Record<Role, string[]> = {
   orchestrator: ['timeline', 'vision', 'audio', 'motion', 'product', 'research', 'generate'],
   director: ['vision', 'motion', 'generate'],
@@ -16,6 +16,7 @@ const ROLE_CAPS: Record<Role, string[]> = {
   music: ['vision', 'research'],
   soundtrack: ['audio', 'timeline'],
   visual: ['vision', 'timeline', 'product'],
+  slop: ['vision', 'timeline', 'motion'],
   specialist: ['timeline', 'vision', 'audio', 'motion', 'product', 'research'],
 };
 export const CAP_META: Record<string, {icon: IconName; label: string}> = {
