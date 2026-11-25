@@ -1822,3 +1822,12 @@ body.fullscreen .topbar { padding-left: 10px; }
 .usage-table th { text-align: left; font-weight: 500; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .usage-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .usage-table td:first-child { text-transform: capitalize; }
+
+/* Inspector → the words inside a motion graphic */
+.scene-text { margin: 6px 12px; display: flex; flex-direction: column; gap: 6px; }
+.scene-text-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.scene-text-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 6px; }
+.scene-text-row em { font: 10.5px var(--mono); color: var(--faint); font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-text-row input, .scene-text-row textarea { min-width: 0; font-size: 12.5px; }
+.scene-text-row input { height: 28px; }
+.scene-text-row textarea { resize: vertical; }

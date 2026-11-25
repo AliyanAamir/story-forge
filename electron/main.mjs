@@ -248,6 +248,9 @@ const handlers = {
   'agent:soundtrack': ({brief, directions, commercial} = {}) => agentJob(`Soundtrack: ${clip(brief || 'find the right track')}`, () => need().soundtrack({task: String(brief || 'Research and lay in the right soundtrack for this video.'), directions: Array.isArray(directions) ? directions : [], commercial: commercial !== false})),
   // the Visual Director on its own: signature frame treatments across the current cut
   'agent:visual': ({brief, directions} = {}) => agentJob(`Visual Director: ${clip(brief || 'signature frames')}`, () => need().visualDirect({task: String(brief || 'Pick and apply the signature frames for this cut.'), directions: Array.isArray(directions) ? directions : []})),
+  // the words inside a motion graphic, edited in place
+  'scene:texts': (clipId) => need().sceneTexts(String(clipId)),
+  'scene:set-texts': ({clipId, edits} = {}) => need().setSceneTexts(String(clipId), Array.isArray(edits) ? edits.slice(0, 50) : []),
   'agent:orchestrate': ({goal, directions, assets} = {}) => {
     if (!goal?.trim()) throw new Error('Describe the goal for the Orchestrator');
     // never cut a brief silently: scripts usually sit at the end of it

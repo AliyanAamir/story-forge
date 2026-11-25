@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {Icon} from './Icon';
-import {call, Clip, Project} from '../api';
+import {call, Clip, on, Project} from '../api';
 import {linesOf, replaceLine} from '../captions';
 
 type Props = {clip: Clip; project: Project; doOp: (name: string, args: object) => Promise<any>; run?: <T>(p: Promise<T>) => Promise<T | undefined>};
@@ -126,7 +126,8 @@ export function Inspector({clip: c, project, doOp, run}: Props) {
           <CaptionLines c={c} fps={fps} set={set} />
         </>
       )}
-      {c.type === 'scene' && c.brief && <div className="brief"><span className="muted small">Brief</span><p>{c.brief}</p><span className="muted tiny">Use Edit mode below to change this scene.</span></div>}
+      {c.type === 'scene' && <SceneText clipId={c.id} run={run} />}
+      {c.type === 'scene' && c.brief && <div className="brief"><span className="muted small">Brief</span><p>{c.brief}</p><span className="muted tiny">Use Edit mode below to change the design.</span></div>}
       </>}
     </div>
   );
@@ -149,6 +150,50 @@ function CaptionLines({c, fps, set}: {c: Clip; fps: number; set: (patch: Partial
           </label>
         ))}
       </div>
+    </div>
+  );
+}
+
+// Every word a motion graphic shows, edited in place: the scene's code is rewritten at that one spot, no rebuild.
+type SceneField = {id: string; value: string; label: string; kind: string; line: number};
+function SceneText({clipId, run}: {clipId: string; run?: <T>(p: Promise<T>) => Promise<T | undefined>}) {
+  const [data, setData] = useState<{scene: string; shared: number; fields: SceneField[]} | null>(null);
+  const [error, setError] = useState('');
+  const load = () => call<{scene: string; shared: number; fields: SceneField[]}>('scene:texts', clipId).then((d) => (setData(d), setError('')), (e) => (setData(null), setError(String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))));
+  useEffect(() => {
+    load();
+    // a rebuilt or edited scene changes its fields
+    return on('scenes', load);
+  }, [clipId]);
+  const save = async (f: SceneField, to: string) => {
+    if (to === f.value || (f.kind === 'letters' && !to.trim())) return;
+    const r = await (run ?? ((p) => p))(call<{scene: string; shared: number; fields: SceneField[]}>('scene:set-texts', {clipId, edits: [{id: f.id, from: f.value, to}]}));
+    if (r) setData(r);
+  };
+  if (error) return <div className="scene-text"><span className="muted small">Text</span><p className="muted tiny">{error}</p></div>;
+  if (!data) return null;
+  return (
+    <div className="scene-text">
+      <div className="scene-text-head"><span className="muted small">Text</span>{data.shared > 1 && <span className="muted tiny">Used by {data.shared} clips: edits change all of them</span>}</div>
+      {!data.fields.length && <p className="muted tiny">No editable words found in this scene. Ask the Editor to change its wording.</p>}
+      {data.fields.map((f) => {
+        const long = f.value.length > 36 || f.value.includes('\n');
+        const common = {
+          defaultValue: f.value,
+          title: f.kind === 'letters' ? 'Spelt out letter by letter in the animation' : `Line ${f.line}`,
+          onBlur: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => save(f, e.target.value),
+          onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+            if (e.key === 'Enter' && !(long && e.shiftKey)) (e.preventDefault(), e.currentTarget.blur());
+            if (e.key === 'Escape') ((e.currentTarget.value = f.value), e.currentTarget.blur());
+          },
+        };
+        return (
+          <label key={f.id} className="scene-text-row">
+            <em>{f.label.replace(/_/g, ' ').toLowerCase()}</em>
+            {long ? <textarea key={`${f.id}-${f.value}`} rows={2} {...common} /> : <input key={`${f.id}-${f.value}`} {...common} />}
+          </label>
+        );
+      })}
     </div>
   );
 }

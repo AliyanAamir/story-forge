@@ -28,6 +28,7 @@ const SCENE_RULES = `Rules for every scene:
 - Imported media lives in public/. Use it only when the brief names a file, via staticFile('<file name>') with <OffthreadVideo>, <Img> or <Audio> from remotion.
 - Design for the size and fps given. The scene must work for exactly the duration it is given (enter, hold, exit inside it).
 - An overlay that sits on footage has a transparent background (no full-frame fill) and keeps clear of the speaker's face. Only full-screen cards fill the frame (use the kit's Background).
+- Every word the viewer reads goes in one object at the top of the file: const TEXT = {title: 'LAUNCH DAY', sub: 'Built in 7 days'} (one entry per phrase), and the JSX uses TEXT.title. Animate letters or words by splitting in code (Array.from(TEXT.title), TEXT.sub.split(' ')), never by spelling them out as arrays. The user edits these words from the timeline, so no visible word may be hard-coded anywhere else.
 - Never edit scenes/index.ts, project.json or anything in src/. The app owns them.`;
 
 // Named looks the Director can pick for a whole video: each fixes type, colour, motion and finish together.
@@ -355,7 +356,7 @@ ${ASK_RULES}
 
 Motion graphics and products:
 - For new animated graphics (titles, lower thirds, charts, overlays, transitions), call create_motion_graphic; a designer builds it while you continue. Overlays go on a track above the footage.
-- To change an existing scene clip's animation, call revise_motion_graphic.
+- To change words in an existing scene clip (a typo, a name, a number, a different word), call get_scene_text then edit_scene_text: instant, keeps the design. Call revise_motion_graphic only when the design or animation must change.
 - Never place a product photo as a plain image clip over footage or a background. Product shots are motion graphics: call create_motion_graphic with a brief that integrates the product into the scene (surface, shadow, light, camera move) and names its cutout path.
 - Imported media is listed in the media bin; place it with add_clip using its src.
 

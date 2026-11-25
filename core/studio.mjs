@@ -29,6 +29,7 @@ import {studyReference} from './inspire.mjs';
 import {skillOptions, builtinDir, pluginDir} from './skills.mjs';
 import {HIGGSFIELD_RULES} from './higgsfield.mjs';
 import {editCaptionWords} from './captionedit.mjs';
+import * as ST from './scenetext.mjs';
 import {cleanMetadata} from './clean.mjs';
 import {matteClip} from './matte.mjs';
 import {renderClipFrames, renderProject, exportStill, renderStills} from './render.mjs';
@@ -167,6 +168,35 @@ export class Studio extends EventEmitter {
     this.undoStack.push({project: this.project, label: step.label});
     this.set(step.project);
     this.log({agent: 'You', role: 'user', kind: 'edit', detail: `Redo: ${step.label}`});
+  }
+
+  // ---- the words inside motion-graphic scenes, editable without rebuilding the scene ----
+  sceneFile(clipId) {
+    const c = this.project.clips.find((x) => x.id === clipId);
+    if (!c || c.type !== 'scene') throw new Error('Not a motion-graphic clip');
+    const file = path.join(this.dir, 'scenes', `${c.scene}.tsx`);
+    if (!fs.existsSync(file)) throw new Error(`${c.scene} has not been built yet`);
+    return {c, file};
+  }
+
+  sceneTexts(clipId) {
+    const {c, file} = this.sceneFile(clipId);
+    const shared = this.project.clips.filter((x) => x.type === 'scene' && x.scene === c.scene).length;
+    return {scene: c.scene, shared, fields: ST.sceneTexts(fs.readFileSync(file, 'utf8')).map(({id, value, label, kind, line}) => ({id, value, label, kind, line}))};
+  }
+
+  // edits: [{id, from, to}] (or {from, to} for agents). Rewrites only those strings, then reloads the preview.
+  async setSceneTexts(clipId, edits, actor) {
+    const {c, file} = this.sceneFile(clipId);
+    const before = fs.readFileSync(file, 'utf8');
+    const {source, changed} = ST.setSceneTexts(before, edits);
+    if (!changed) return this.sceneTexts(clipId);
+    fs.writeFileSync(file, source);
+    P.syncScenes(this.dir);
+    this.emit('scenes');
+    this.log({agent: actor?.name ?? 'You', agentId: actor?.id, role: actor?.role, kind: 'edit', detail: `Text in ${c.scene}: ${edits.map((e) => `"${e.from ?? ''}" → "${e.to}"`).join(', ').slice(0, 400)}`});
+    await P.commit(this.dir, `Text in ${c.scene}`);
+    return this.sceneTexts(clipId);
   }
 
   // UI ops, by name, so the renderer can't call arbitrary functions
@@ -1345,6 +1375,13 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     edit ??= (label, fn) => this.apply(fn, `${agent.name}: ${label}`, agent);
     focus ??= (clipId) => this.update(agent, {type: 'focus', clipId});
     return [
+      tool('get_scene_text', 'Every word a motion-graphic scene clip shows (titles, names, labels, spelt-out words), as editable fields. Use it before changing wording.', {id: z.string().describe('Scene clip id')}, guard(async ({id}) => this.sceneTexts(id))),
+      tool('edit_scene_text', 'Change words inside a built motion graphic without rebuilding it: each change replaces one field\'s exact text (from get_scene_text). Instant and keeps the design and animation. Use it for every wording fix (typos, names, numbers, a different word); use revise_motion_graphic only when the design must change.', {
+        id: z.string().describe('Scene clip id'), changes: z.array(z.object({from: z.string().describe('The field\'s current text, exactly'), to: z.string()})).min(1).max(30),
+      }, guard(async ({id, changes}) => {
+        focus(id);
+        return this.setSceneTexts(id, changes, agent);
+      })),
       tool('create_motion_graphic', 'Have a motion designer build a new animated scene clip. Returns immediately with the clip id; the scene appears when built.', {
         name: z.string().regex(/^[A-Z][A-Za-z0-9]*$/).describe('Unique PascalCase scene name'),
         brief: z.string().describe('Self-contained description: content, layout, motion, timing, colours. Say "transparent background" for overlays. Name any media path it uses.'),
