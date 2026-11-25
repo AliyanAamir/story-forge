@@ -1,6 +1,7 @@
 import React, {lazy, Suspense, useEffect, useRef, useState} from 'react';
 import {call, Commit, modelLabel, Role, ROLE_NAME, saveSettings, Settings} from '../api';
 import {ContextMenu, MenuState} from './ContextMenu';
+import higgsfieldIcon from '../assets/higgsfield.svg';
 import {Icon, IconName} from './Icon';
 import type {SpaceTab} from './Space';
 // the Space is only needed on the home screen's Space view: its code loads the first time it opens
@@ -215,7 +216,7 @@ function ConnectionsTab({run}: {run: <T>(p: Promise<T>) => Promise<T | undefined
       <div className="conn-list">
         <div className={`conn-row ${open ? 'open' : ''}`}>
           <button className="conn-head" onClick={() => hf?.connected && setOpen(!open)} disabled={!hf?.connected}>
-            <span className="conn-logo" aria-hidden>H</span>
+            <img className="conn-logo" src={higgsfieldIcon} alt="" />
             <span className="conn-text">
               <span className="conn-name">Higgsfield</span>
               <span className="conn-desc">Generate images, video and audio on your Higgsfield account</span>
@@ -236,15 +237,12 @@ function ConnectionsTab({run}: {run: <T>(p: Promise<T>) => Promise<T | undefined
 
           {hf?.connected && open && (
             <div className="conn-detail">
-              <div className="conn-facts">
-                <div><span>Account</span><b>{hf.account ?? 'Signed in'}</b></div>
-                <div><span>Plan</span><b>{hf.plan ?? '–'}</b></div>
-                <div>
-                  <span>Credits</span>
-                  <b className={hf.credits === 0 ? 'warn' : ''}>{hf.credits ?? 'Unknown'}</b>
-                </div>
-                <div><span>Checked</span><b>{checkedAgo(hf.checkedAt) || '–'}</b></div>
-              </div>
+              <dl className="conn-facts">
+                <dt>Account</dt><dd>{hf.account ?? 'Signed in'}</dd>
+                {hf.plan && (<><dt>Plan</dt><dd>{hf.plan}</dd></>)}
+                <dt>Credits</dt><dd className={hf.credits === 0 ? 'warn' : ''}>{hf.credits ?? 'Unknown'}</dd>
+                <dt>Last checked</dt><dd>{checkedAgo(hf.checkedAt) || '–'}</dd>
+              </dl>
               {state === 'empty' && (
                 <p className="conn-note warn">
                   Agents won't generate until your account has credits.{' '}
@@ -254,7 +252,7 @@ function ConnectionsTab({run}: {run: <T>(p: Promise<T>) => Promise<T | undefined
               {hf.error && <p className="conn-note fail">{hf.error}</p>}
               <p className="conn-note">The Editor, Director, Orchestrator and @agents with the generate ability can use it. They ask you before any job of more than a few generations. Billing, deleting, sharing and publishing tools are never offered to agents.</p>
               <button className="conn-tools-toggle" onClick={() => setShowTools(!showTools)}>
-                <Icon name={showTools ? 'chevronLeft' : 'chevronRight'} size={12} className={showTools ? 'down' : ''} /> Tools <span className="muted">{hf.tools.length}</span>
+                <Icon name={showTools ? 'chevronLeft' : 'chevronRight'} size={12} className={showTools ? 'down' : ''} /> Tools agents can use <span className="muted">{hf.tools.length}</span>
               </button>
               {showTools && <div className="conn-tools">{hf.tools.map((t) => <code key={t}>{t}</code>)}</div>}
               <div className="conn-actions">

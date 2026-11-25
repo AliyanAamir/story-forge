@@ -1787,12 +1787,13 @@ body.fullscreen .topbar { padding-left: 10px; }
 .conn-head { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; }
 .conn-head:disabled { cursor: default; }
 .conn-row:not(.open) .conn-head:not(:disabled):hover { background: var(--panel2); }
-.conn-logo { width: 36px; height: 36px; flex-shrink: 0; border-radius: 9px; display: grid; place-items: center; font-weight: 700; font-size: 16px; color: #0e0f13; background: linear-gradient(135deg, #e8ff5a, #b6f23a); box-shadow: inset 0 0 0 1px #0002; }
+.conn-logo { width: 36px; height: 36px; flex-shrink: 0; border-radius: 9px; display: block; }
 .conn-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-right: 96px; }
 .conn-row.open .conn-text, .conn-row:has(.conn-state) .conn-text { padding-right: 0; }
 .conn-name { font-weight: 600; font-size: 13px; color: var(--text); }
 .conn-desc { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.conn-connect { position: absolute; right: 16px; top: 18px; }
+.conn-connect { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); }
+.conn-row:has(.conn-detail) .conn-connect, .conn-row:has(.conn-pad) .conn-connect { top: 21px; transform: none; }
 .conn-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .conn-state i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
 .conn-state.on i { background: #40c057; }
@@ -1800,17 +1801,16 @@ body.fullscreen .topbar { padding-left: 10px; }
 .conn-state.error i { background: #fa5252; }
 .conn-chev { color: var(--faint); transition: transform .15s; }
 .conn-chev.down, .conn-tools-toggle .down { transform: rotate(-90deg); }
-.conn-detail { border-top: 1px solid var(--line); padding: 14px 16px 12px 64px; display: flex; flex-direction: column; gap: 12px; }
-.conn-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.conn-facts div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.conn-facts span { font-size: 11px; color: var(--faint); }
-.conn-facts b { font-size: 12px; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.conn-facts b.warn { color: #fab005; }
+.conn-detail { border-top: 1px solid var(--line); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; text-align: left; }
+.conn-facts { display: grid; grid-template-columns: 112px minmax(0, 1fr); column-gap: 12px; row-gap: 8px; margin: 0; font-size: 12px; align-items: baseline; }
+.conn-facts dt { color: var(--muted); }
+.conn-facts dd { margin: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.conn-facts dd.warn { color: #fab005; }
 .conn-note { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .conn-note.warn { color: #fab005; }
 .conn-note.fail { color: #fa5252; }
 .conn-note a { color: var(--text); text-decoration: underline; cursor: pointer; }
-.conn-pad { padding: 0 16px 14px 64px; }
+.conn-pad { padding: 0 16px 14px; }
 .conn-tools-toggle { all: unset; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); cursor: pointer; align-self: flex-start; }
 .conn-tools { display: flex; flex-wrap: wrap; gap: 4px; max-height: 160px; overflow-y: auto; }
 .conn-tools code { font-size: 10.5px; padding: 2px 6px; border-radius: 5px; background: var(--panel2); color: var(--muted); }

@@ -104,7 +104,7 @@ export class Higgsfield {
   }
 
   status() {
-    return {connected: this.connected, ready: this.ready, credits: this.credits, plan: this.plan ?? this.data.plan ?? null, balanceRaw: this.data.balanceRaw ?? null, account: this.account, tools: this.tools.map((t) => t.name), error: this.error, checkedAt: this.data.checkedAt ?? null};
+    return {connected: this.connected, ready: this.ready, credits: this.credits, plan: this.plan ?? this.data.plan ?? null, balanceRaw: this.data.balanceRaw ?? null, account: this.account, tools: this.tools.map((t) => t.name).filter((n) => !HIDDEN.test(n) && !BLOCKED.test(n)), error: this.error, checkedAt: this.data.checkedAt ?? null};
   }
 
   persist() {
