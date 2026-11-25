@@ -187,53 +187,87 @@ const SETTINGS_TABS = {
   usage: {title: 'Usage', blurb: 'What each agent used of your plan, and which skills it loaded.'},
 };
 
-type HiggsStatus = {connected: boolean; ready: boolean; credits: number | null; account: string | null; tools: string[]; error: string | null; checkedAt: number | null};
+type HiggsStatus = {connected: boolean; ready: boolean; credits: number | null; plan: string | null; balanceRaw: string | null; account: string | null; tools: string[]; error: string | null; checkedAt: number | null};
+
+const checkedAgo = (t: number | null) => {
+  if (!t) return '';
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+};
 
 function ConnectionsTab({run}: {run: <T>(p: Promise<T>) => Promise<T | undefined>}) {
   const [hf, setHf] = useState<HiggsStatus | null>(null);
   const [busy, setBusy] = useState<'' | 'connect' | 'refresh' | 'disconnect'>('');
+  const [open, setOpen] = useState(false);
+  const [showTools, setShowTools] = useState(false);
   useEffect(() => {
-    call<HiggsStatus>('higgsfield:status').then(setHf);
+    call<HiggsStatus>('higgsfield:status').then((s) => (setHf(s), setOpen(!!s?.connected)));
   }, []);
   const act = async (kind: 'connect' | 'refresh' | 'disconnect') => {
     setBusy(kind);
     const r = await run(call<HiggsStatus>(`higgsfield:${kind}`));
-    if (r) setHf(r);
+    if (r) (setHf(r), kind === 'connect' && setOpen(true), kind === 'disconnect' && setOpen(false));
     setBusy('');
   };
+  const state = !hf?.connected ? 'off' : hf.error ? 'error' : hf.credits === 0 ? 'empty' : 'on';
   return (
-    <div className="conn-card">
-      <div className="conn-top">
-        <div>
-          <b>Higgsfield</b>
-          <span className="muted small"> AI image, video and audio generation (Nano Banana, Kling, Veo, Seedance, Gemini Omni…)</span>
+    <div className="connectors">
+      <div className="conn-list">
+        <div className={`conn-row ${open ? 'open' : ''}`}>
+          <button className="conn-head" onClick={() => hf?.connected && setOpen(!open)} disabled={!hf?.connected}>
+            <span className="conn-logo" aria-hidden>H</span>
+            <span className="conn-text">
+              <span className="conn-name">Higgsfield</span>
+              <span className="conn-desc">Generate images, video and audio on your Higgsfield account</span>
+            </span>
+            {state === 'off' ? null : (
+              <span className={`conn-state ${state}`}>
+                <i />
+                {state === 'on' ? 'Connected' : state === 'empty' ? 'No credits' : 'Needs attention'}
+              </span>
+            )}
+            {hf?.connected && <Icon name={open ? 'chevronLeft' : 'chevronRight'} size={14} className={`conn-chev ${open ? 'down' : ''}`} />}
+          </button>
+          {!hf?.connected && (
+            <button className="primary small conn-connect" disabled={!!busy} onClick={() => act('connect')}>
+              {busy === 'connect' ? 'Waiting for browser…' : 'Connect'}
+            </button>
+          )}
+
+          {hf?.connected && open && (
+            <div className="conn-detail">
+              <div className="conn-facts">
+                <div><span>Account</span><b>{hf.account ?? 'Signed in'}</b></div>
+                <div><span>Plan</span><b>{hf.plan ?? '–'}</b></div>
+                <div>
+                  <span>Credits</span>
+                  <b className={hf.credits === 0 ? 'warn' : ''}>{hf.credits ?? 'Unknown'}</b>
+                </div>
+                <div><span>Checked</span><b>{checkedAgo(hf.checkedAt) || '–'}</b></div>
+              </div>
+              {state === 'empty' && (
+                <p className="conn-note warn">
+                  Agents won't generate until your account has credits.{' '}
+                  <a onClick={() => call('open:external', 'https://higgsfield.ai/pricing')}>Add credits</a>, then check again.
+                </p>
+              )}
+              {hf.error && <p className="conn-note fail">{hf.error}</p>}
+              <p className="conn-note">The Editor, Director, Orchestrator and @agents with the generate ability can use it. They ask you before any job of more than a few generations. Billing, deleting, sharing and publishing tools are never offered to agents.</p>
+              <button className="conn-tools-toggle" onClick={() => setShowTools(!showTools)}>
+                <Icon name={showTools ? 'chevronLeft' : 'chevronRight'} size={12} className={showTools ? 'down' : ''} /> Tools <span className="muted">{hf.tools.length}</span>
+              </button>
+              {showTools && <div className="conn-tools">{hf.tools.map((t) => <code key={t}>{t}</code>)}</div>}
+              <div className="conn-actions">
+                <button className="ghost small" disabled={!!busy} onClick={() => act('refresh')}>{busy === 'refresh' ? 'Checking…' : 'Check again'}</button>
+                <span className="spacer" />
+                <button className="ghost small danger-text" disabled={!!busy} onClick={() => act('disconnect')}>{busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect'}</button>
+              </div>
+            </div>
+          )}
+          {!hf?.connected && hf?.error && <p className="conn-note fail conn-pad">{hf.error}</p>}
         </div>
-        {hf?.connected ? <span className={`pill ${hf.ready ? 'ok' : 'warn'}`}>{hf.ready ? 'Connected' : hf.error ? 'Needs attention' : 'No credits'}</span> : <span className="pill">Not connected</span>}
       </div>
-      {hf?.connected ? (
-        <>
-          <p className="small">
-            {hf.account ? `${hf.account} · ` : ''}{hf.credits != null ? `${hf.credits} credits` : 'credits unknown'} · {hf.tools.length} tools
-          </p>
-          {hf.error && <p className="small test fail">{hf.error}</p>}
-          <p className="muted small">The Editor, Director, Orchestrator and @agents with the generate ability use it while it is connected and has credits. They ask before any job of more than a few generations.</p>
-          <div className="row test-row">
-            <button className="ghost small" disabled={!!busy} onClick={() => act('refresh')}>{busy === 'refresh' ? 'Checking…' : 'Check credits'}</button>
-            <button className="ghost small" disabled={!!busy} onClick={() => act('disconnect')}>{busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect'}</button>
-          </div>
-        </>
-      ) : (
-        <>
-          <ol className="steps">
-            <li>Click Connect. Your browser opens the Higgsfield sign-in.</li>
-            <li>Sign in and allow Storyforge. The sign-in is encrypted in your Keychain.</li>
-          </ol>
-          <div className="row test-row">
-            <button className="primary small" disabled={!!busy} onClick={() => act('connect')}>{busy === 'connect' ? 'Waiting for the browser…' : 'Connect Higgsfield'}</button>
-            {hf?.error && <span className="test fail">{hf.error}</span>}
-          </div>
-        </>
-      )}
+      <p className="muted small hint">Connecting opens Higgsfield's sign-in in your browser. The sign-in is encrypted in your Keychain.</p>
     </div>
   );
 }

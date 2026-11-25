@@ -163,6 +163,9 @@ const REVIEW_SCHEMA = {
 // mode: 'local' (existing Claude Code login) | 'token' (claude setup-token) | 'apiKey'
 export function authEnv({mode = 'local', secret} = {}) {
   const env = {...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'storyforge/0.1.0'};
+  // MCP tools load as names and their schemas only when an agent searches for them: large connectors
+  // (Higgsfield lists 240+ tools) cost almost nothing until used
+  env.ENABLE_TOOL_SEARCH ??= 'true';
   delete env.ANTHROPIC_API_KEY;
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
   if (mode !== 'local' && !secret) throw new Error(`Auth mode "${mode}" needs a ${mode === 'token' ? 'setup token' : 'API key'}`);

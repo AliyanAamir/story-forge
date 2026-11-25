@@ -19,7 +19,10 @@ export const HF_URL = 'https://mcp.higgsfield.ai/mcp';
 const SCOPE = 'openid email offline_access';
 const LOGIN_TIMEOUT = 5 * 60 * 1000;
 // Tools made for chat apps that render widgets: useless to an agent without a screen
-const HIDDEN = /_widget$|^show_/;
+const HIDDEN = /_widget$|^show_|^(prepare_generation|prepare_editing_room|open_editing_room|reveal_generation|track_generation_download|set_generation_like|sync_agents|send_feedback)$/;
+// Never offered to agents: money, deleting or sharing the user's things, publishing, renting compute, remote shells.
+// Agents can use everything else; tool search keeps the rest as names until one is needed.
+export const BLOCKED = /billing|purchase|trial|transactions|delete|archive|remove_project|share_project|update_project_sharing|publish|unpublish|deploy|website_secrets|website_db|repo_access|gpu_(rent|rental|job_start|generate|lora_import|private)|sandbox_exec|tiktok_(publish|prepare_publish|connect|reconnect)|meta_ads_(write|connect)|ads_studio_(generate|cancel)|participate_in_contest|select_workspace|update_preferences|ai_influencer_generate|confirm_/;
 
 const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
 const tryJson = (t) => {
@@ -31,8 +34,24 @@ const tryJson = (t) => {
 };
 
 // Credits from whatever an account/balance tool returns: the first numeric field that names credits or balance.
+const planOf = (j) => {
+  if (!j || typeof j !== 'object') return null;
+  const p = j.plan ?? j.subscription_plan ?? j.subscription?.plan ?? j.subscription?.name ?? j.plan_name ?? j.tier;
+  return typeof p === 'string' ? p : typeof p?.name === 'string' ? p.name : null;
+};
+
+// the field names a balance usually comes in, best first
+const CREDIT_KEYS = ['credits', 'available_credits', 'credits_available', 'credit_balance', 'credits_balance', 'balance', 'remaining_credits', 'total_credits'];
+
 export function findCredits(value, depth = 0) {
   if (value == null || depth > 5) return null;
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    for (const k of CREDIT_KEYS) {
+      const v = value[k];
+      if (typeof v === 'number') return v;
+      if (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+    }
+  }
   if (typeof value === 'string') {
     const j = tryJson(value);
     if (j) return findCredits(j, depth + 1);
@@ -85,7 +104,7 @@ export class Higgsfield {
   }
 
   status() {
-    return {connected: this.connected, ready: this.ready, credits: this.credits, account: this.account, tools: this.tools.map((t) => t.name), error: this.error, checkedAt: this.data.checkedAt ?? null};
+    return {connected: this.connected, ready: this.ready, credits: this.credits, plan: this.plan ?? this.data.plan ?? null, balanceRaw: this.data.balanceRaw ?? null, account: this.account, tools: this.tools.map((t) => t.name), error: this.error, checkedAt: this.data.checkedAt ?? null};
   }
 
   persist() {
@@ -213,11 +232,14 @@ export class Higgsfield {
         const text = textOf(r);
         const json = r.structuredContent ?? tryJson(text);
         this.credits = findCredits(json ?? text);
+        this.plan = planOf(json) ?? this.plan;
+        this.data.balanceRaw = (text || JSON.stringify(json ?? '')).slice(0, 400);
         this.account = (json && (json.email ?? json.user?.email ?? json.account?.email)) ?? this.account;
       }
       this.error = null;
       this.data.toolsCache = this.tools.map(({name, description, inputSchema}) => ({name, description, inputSchema}));
       this.data.credits = this.credits;
+      this.data.plan = this.plan;
       this.data.account = this.account;
       this.data.checkedAt = Date.now();
       this.persist();
@@ -271,7 +293,7 @@ export class Higgsfield {
   // importFile(file, name) puts a downloaded file into the project's media bin and returns its media entry.
   // roots: folders an agent may upload from (the project, and the app's skill assets such as style anchors).
   agentServer({dir, importFile, onSpend = () => {}, roots = []}) {
-    const remote = this.tools.filter((t) => !HIDDEN.test(t.name));
+    const remote = this.tools.filter((t) => !HIDDEN.test(t.name) && !BLOCKED.test(t.name) && !/^media_(upload|confirm)$/.test(t.name));
     const schemaOf = (t) => {
       try {
         const s = z.fromJSONSchema(t.inputSchema ?? {type: 'object'});
