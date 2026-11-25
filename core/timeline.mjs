@@ -4,9 +4,15 @@
 export const VISUAL = ['scene', 'video', 'image', 'text', 'captions'];
 export const AUDIO = ['audio'];
 const trackKindFor = (type) => (AUDIO.includes(type) ? 'audio' : 'video');
-const EDITABLE = ['start', 'duration', 'track', 'trimBefore', 'volume', 'opacity', 'scale', 'x', 'y', 'fadeIn', 'fadeOut', 'text', 'fontSize', 'color', 'fontWeight', 'background', 'align', 'muted', 'name', 'brief', 'speed', 'transition', 'fit', 'transitionIn', 'motion', 'motionAmount', 'volumeKeys', 'duck', 'role', 'words', 'captionStyle', 'highlight', 'captionY', 'captionColor', 'captionAccent', 'captionBg', 'captionStroke', 'captionScale', 'src', 'font', 'captionFont', 'alpha', 'matteOf'];
+const EDITABLE = ['start', 'duration', 'track', 'trimBefore', 'volume', 'opacity', 'scale', 'x', 'y', 'fadeIn', 'fadeOut', 'text', 'fontSize', 'color', 'fontWeight', 'background', 'align', 'muted', 'name', 'brief', 'speed', 'transition', 'fit', 'transitionIn', 'motion', 'motionAmount', 'volumeKeys', 'duck', 'role', 'words', 'captionStyle', 'highlight', 'captionY', 'captionColor', 'captionAccent', 'captionBg', 'captionStroke', 'captionScale', 'src', 'font', 'captionFont', 'alpha', 'matteOf', 'fx', 'textFx'];
 
-export const TRANSITIONS = ['crossfade', 'whip', 'whip-up', 'zoom', 'flash', 'blur', 'glitch', 'push', 'light-leak', 'dip'];
+export const TRANSITIONS = ['crossfade', 'whip', 'whip-up', 'zoom', 'flash', 'blur', 'glitch', 'push', 'light-leak', 'dip', 'slide', 'slide-up', 'panel'];
+// Frame treatments on a clip, timed in frames from the clip start (see template/src/Timeline.tsx).
+// impact: anime impact frames; aura: glow around a subject cut-out; blank: the subject as a flat silhouette.
+export const FX_TYPES = ['impact', 'aura', 'blank'];
+export const IMPACT_STYLES = ['mono', 'invert', 'tint'];
+export const TEXT_FX = ['3d-chrome', '3d-gold', '3d-candy', '3d-ice', '3d-accent'];
+const HEX = /^#[0-9a-fA-F]{6}$/;
 export const MOTIONS = ['none', 'push-in', 'pull-out', 'drift-left', 'drift-right', 'handheld', 'punch'];
 export const GRADES = ['none', 'clean', 'warm', 'cool', 'teal-orange', 'moody', 'mono', 'vivid'];
 
@@ -49,6 +55,20 @@ function checkFx(clip) {
     if (!Number.isInteger(t.frames) || t.frames < 2 || t.frames > 60) fail('transitionIn.frames must be a whole number 2-60');
   }
   if (clip.motion != null && !MOTIONS.includes(clip.motion)) fail(`motion must be one of ${MOTIONS.join(', ')}`);
+  if (clip.textFx != null && !TEXT_FX.includes(clip.textFx)) fail(`textFx must be one of ${TEXT_FX.join(', ')}`);
+  if (clip.fx != null) {
+    if (!Array.isArray(clip.fx) || clip.fx.length > 12) fail('fx must be a list of at most 12 treatments');
+    for (const f of clip.fx) {
+      if (!f || !FX_TYPES.includes(f.type)) fail(`fx type must be one of ${FX_TYPES.join(', ')}`);
+      if (!Number.isInteger(f.at) || f.at < 0) fail('fx.at must be a whole frame >= 0 (from the clip start)');
+      const max = f.type === 'impact' ? 8 : 90;
+      if (!Number.isInteger(f.frames) || f.frames < 1 || f.frames > max) fail(`${f.type} fx.frames must be 1-${max}`);
+      if (f.type !== 'impact' && !clip.alpha) fail(`${f.type} works on a subject cut-out clip (alpha); cut the subject out first`);
+      if (f.style != null && !IMPACT_STYLES.includes(f.style)) fail(`impact style must be one of ${IMPACT_STYLES.join(', ')}`);
+      for (const k of ['color', 'fill', 'bg']) if (f[k] != null && !HEX.test(f[k])) fail(`fx.${k} must be a #rrggbb colour`);
+      for (const k of ['strength', 'dim', 'shake']) if (f[k] != null && !(Number.isFinite(f[k]) && f[k] >= 0 && f[k] <= 1)) fail(`fx.${k} must be 0-1`);
+    }
+  }
   if (clip.volumeKeys != null && !(Array.isArray(clip.volumeKeys) && clip.volumeKeys.every((k) => Array.isArray(k) && k.length === 2 && k.every(Number.isFinite)))) fail('volumeKeys must be [[frame, gain], ...]');
   if (clip.type === 'captions' && !(Array.isArray(clip.words) && clip.words.every((w) => typeof w.text === 'string' && Number.isFinite(w.start) && Number.isFinite(w.end)))) fail('captions need words: [{text, start, end}] in frames from the clip start');
 }
@@ -85,6 +105,24 @@ export function setTheme(p, theme = {}) {
   const n = {...(p.theme ?? {}), ...theme};
   for (const k of ['accent', 'accent2', 'bg', 'surface', 'text', 'muted']) if (n[k] !== undefined && !hex.test(n[k])) fail(`theme.${k} must be a #rrggbb colour`);
   return {...p, theme: n};
+}
+
+// Character lock: the recurring characters every shot must keep identical (look, outfit, accessories).
+export function setCharacters(p, characters = []) {
+  if (!Array.isArray(characters) || characters.length > 4) fail('At most 4 locked characters');
+  const media = new Set((p.media ?? []).map((m) => m.src));
+  const names = new Set();
+  const out = characters.map((c) => {
+    const name = String(c?.name ?? '').trim().slice(0, 40);
+    if (!name) fail('A locked character needs a name');
+    if (names.has(name.toLowerCase())) fail(`Two characters are called ${name}`);
+    names.add(name.toLowerCase());
+    const refs = [...new Set(c.refs ?? [])];
+    if (!refs.length || refs.length > 6) fail(`${name} needs 1-6 reference images`);
+    for (const r of [...refs, ...(c.cutout ? [c.cutout] : [])]) if (!media.has(r)) fail(`No media ${r} in the bin`);
+    return {name, description: String(c.description ?? '').trim().slice(0, 1000), refs, ...(c.cutout && {cutout: c.cutout})};
+  });
+  return {...p, characters: out};
 }
 
 // A clip's incoming transition is centred on the cut with the clip right before it on the same track.
@@ -150,6 +188,13 @@ export function updateClip(p, id, patch) {
 }
 
 // Trim either edge to a new timeline frame; media keeps its content in place on the left edge.
+// fx are timed from the clip start: when the start moves, they keep their place in the picture
+export const shiftFx = (fx, delta, duration) => {
+  if (!fx) return fx;
+  const out = fx.map((f) => ({...f, at: f.at - delta})).filter((f) => f.at + f.frames > 0 && f.at < duration).map((f) => (f.at < 0 ? {...f, frames: f.frames + f.at, at: 0} : f));
+  return out.length ? out : undefined;
+};
+
 export function trimClip(p, id, {start, end: newEnd}) {
   const c = getClip(p, id);
   const patch = {};
@@ -158,6 +203,7 @@ export function trimClip(p, id, {start, end: newEnd}) {
     if (delta >= c.duration) fail('Trim would remove the whole clip');
     patch.start = start;
     patch.duration = c.duration - delta;
+    if (c.fx) patch.fx = shiftFx(c.fx, delta, patch.duration);
     if (c.type === 'video' || c.type === 'audio') {
       patch.trimBefore = (c.trimBefore ?? 0) + delta * (c.speed ?? 1);
       if (patch.trimBefore < 0) fail('Cannot extend before the start of the source media');
@@ -171,8 +217,8 @@ export function splitClip(p, id, frame) {
   const c = getClip(p, id);
   if (frame <= c.start || frame >= end(c)) fail('Split point must be inside the clip');
   const n = clone(p);
-  const left = {...c, duration: frame - c.start};
-  const right = {...c, id: uid('c'), start: frame, duration: end(c) - frame};
+  const left = {...c, duration: frame - c.start, ...(c.fx && {fx: shiftFx(c.fx, 0, frame - c.start)})};
+  const right = {...c, id: uid('c'), start: frame, duration: end(c) - frame, ...(c.fx && {fx: shiftFx(c.fx, frame - c.start, end(c) - frame)})};
   if (c.type === 'video' || c.type === 'audio') right.trimBefore = (c.trimBefore ?? 0) + left.duration * (c.speed ?? 1);
   n.clips = n.clips.flatMap((x) => (x.id === id ? [left, right] : [x]));
   return {project: n, ids: [left.id, right.id]};
@@ -237,8 +283,9 @@ export const describe = (p) =>
     tracks: p.tracks.map((t) => ({id: t.id, kind: t.kind, name: t.name, ...(t.muted && {muted: true}), ...(t.hidden && {hidden: true})})),
     clips: [...p.clips]
       .sort((a, b) => a.start - b.start)
-      .map(({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale, name, brief, fit, speed, transitionIn, motion, role, duck, words, captionStyle}) =>
-        Object.fromEntries(Object.entries({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale: scale === 1 ? undefined : scale, name, brief, fit, speed, transitionIn, motion, role, duck, captionStyle, words: words ? `${words.length} words` : undefined}).filter(([, v]) => v !== undefined))),
+      .map(({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale, name, brief, fit, speed, transitionIn, motion, role, duck, words, captionStyle, fx, textFx, matteOf}) =>
+        Object.fromEntries(Object.entries({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale: scale === 1 ? undefined : scale, name, brief, fit, speed, transitionIn, motion, role, duck, captionStyle, words: words ? `${words.length} words` : undefined, fx, textFx, matteOf}).filter(([, v]) => v !== undefined))),
+    ...(p.characters?.length && {characters: p.characters}),
   });
 
 // ---- cutting tools: chunking, multi-split, range removal, gaps, holds ----

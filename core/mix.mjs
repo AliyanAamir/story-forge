@@ -103,6 +103,7 @@ const STYLES = {
   energetic: ['whip', 'zoom', 'flash', 'whip-up', 'glitch', 'zoom'],
   smooth: ['crossfade', 'blur', 'light-leak', 'crossfade'],
   minimal: ['crossfade'],
+  slides: ['slide', 'panel', 'slide-up', 'slide'],
 };
 /**
  * The editor's polish pass on the main footage track:
@@ -115,7 +116,7 @@ export function smoothCuts(p, {style = 'energetic', frames, track} = {}) {
   const t = track ?? mainTrack(p);
   if (!t) return {project: p, cuts: []};
   const kinds = STYLES[style] ?? STYLES.energetic;
-  const len = frames ?? (style === 'minimal' ? 6 : style === 'smooth' ? 12 : 10);
+  const len = frames ?? (style === 'minimal' ? 6 : style === 'smooth' ? 12 : style === 'slides' ? 16 : 10);
   const list = p.clips.filter((c) => c.track === t && (c.type === 'video' || c.type === 'image' || c.type === 'scene')).sort((a, b) => a.start - b.start);
   const next = new Map(p.clips.map((c) => [c.id, c]));
   const cuts = [];

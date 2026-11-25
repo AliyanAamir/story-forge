@@ -401,7 +401,7 @@ function Agents({run}: {run: Run}) {
   const team = teamOf(settings);
   const member = team.find((m) => m.key === open);
   const groups: {title: string; blurb: string; keys: string[]}[] = [
-    {title: 'Core team', blurb: 'Call them from the agent box', keys: ['orchestrator', 'director', 'editor', 'scout']},
+    {title: 'Core team', blurb: 'Call them from the agent box', keys: ['orchestrator', 'director', 'visual', 'editor', 'scout']},
     {title: 'Music team', blurb: 'The Director sends them the soundtrack', keys: ['music', 'soundtrack']},
     {title: 'Behind the scenes', blurb: 'Started by the others when needed', keys: ['builder', 'reviewer', 'specialist']},
   ];

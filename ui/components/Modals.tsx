@@ -167,6 +167,7 @@ const ROLE_JOB: Record<Role, string> = {
   specialist: 'Experts brought in when needed',
   music: 'Researches what the soundtrack should be',
   soundtrack: 'Finds a free licensed track and lays it in',
+  visual: 'Picks the signature frames: impact, aura, slides, 3D titles',
 };
 
 function CopyCmd({cmd}: {cmd: string}) {

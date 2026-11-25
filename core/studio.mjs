@@ -6,7 +6,7 @@ import {createSdkMcpServer, tool} from '@anthropic-ai/claude-agent-sdk';
 import {z} from 'zod';
 import * as T from './timeline.mjs';
 import * as P from './project.mjs';
-import {director, worker, reviewer, editor, orchestrator, specialist, musicResearcher, soundtrackFinder, directorLead, MODELS} from './agent.mjs';
+import {director, worker, reviewer, editor, orchestrator, specialist, musicResearcher, soundtrackFinder, directorLead, visualDirector, MODELS} from './agent.mjs';
 import * as M from './music.mjs';
 import {inspectMedia, watchTimeline} from './analyze.mjs';
 import {transcribe, matchScript, cachedWords} from './transcribe.mjs';
@@ -34,9 +34,9 @@ import {matteClip} from './matte.mjs';
 import {renderClipFrames, renderProject, exportStill, renderStills} from './render.mjs';
 
 // role -> model id; Builders use the agent module's 'worker' default
-export const ROLE_MODELS = {orchestrator: MODELS.orchestrator, director: MODELS.director, reviewer: MODELS.reviewer, builder: MODELS.worker, editor: MODELS.editor, scout: MODELS.reviewer, specialist: MODELS.specialist, music: MODELS.music, soundtrack: MODELS.soundtrack};
+export const ROLE_MODELS = {orchestrator: MODELS.orchestrator, director: MODELS.director, reviewer: MODELS.reviewer, builder: MODELS.worker, editor: MODELS.editor, scout: MODELS.reviewer, specialist: MODELS.specialist, music: MODELS.music, soundtrack: MODELS.soundtrack, visual: MODELS.visual};
 
-const ROLE_COLORS = {orchestrator: '#f783ac', director: '#ff6b6b', reviewer: '#22b8cf', editor: '#4dabf7', scout: '#51cf66', music: '#ff922b', soundtrack: '#20c997'};
+const ROLE_COLORS = {orchestrator: '#f783ac', director: '#ff6b6b', reviewer: '#22b8cf', editor: '#4dabf7', scout: '#51cf66', music: '#ff922b', soundtrack: '#20c997', visual: '#e599f7'};
 const CUSTOM_COLORS = ['#f06595', '#ff922b', '#94d82d', '#b197fc', '#20c997', '#e599f7'];
 const nameHash = (name) => [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 const ok = (data) => ({content: [{type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data)}]});
@@ -69,7 +69,7 @@ async function pool(items, limit, fn) {
 }
 
 // jobs that can pick up where a stopped run left off (they work on the timeline and can check what is done)
-const CONTINUABLE = new Set(['orchestrate', 'edit', 'specialist']);
+const CONTINUABLE = new Set(['orchestrate', 'edit', 'specialist', 'visual']);
 const legacyJob = (a) => {
   const task = a.purpose?.trim();
   if (!task) return undefined;
@@ -576,6 +576,7 @@ export class Studio extends EventEmitter {
     if (kind === 'orchestrate') return this.orchestrate(args);
     if (kind === 'soundtrack') return this.soundtrack(args);
     if (kind === 'direct') return this.directReel(args);
+    if (kind === 'visual') return this.visualDirect(args);
     throw new Error(`Unknown job ${kind}`);
   }
 
@@ -588,6 +589,7 @@ export class Studio extends EventEmitter {
     if (kind === 'orchestrate') return {kind, args: {...args, goal: lead + args.goal}};
     if (kind === 'edit') return {kind, args: {...args, instruction: lead + args.instruction}};
     if (kind === 'specialist') return {kind, args: {...args, task: lead + args.task}};
+    if (kind === 'visual') return {kind, args: {...args, task: lead + args.task}};
     return a.job;
   }
 
@@ -779,7 +781,51 @@ export class Studio extends EventEmitter {
     }
     const extra = skillOptions(this.disabledSkills, {role: agent?.role === 'editor' && agent?.name !== 'Editor' ? 'editor' : agent?.role, capabilities: agent?.capabilities, topic, requires: {higgsfield: !!this.higgsfield?.ready}});
     if (generate && agent) Object.assign(extra, this.generators(agent));
+    // a locked character reaches every agent, so no shot drifts from the look
+    const lock = this.characterNote();
+    if (lock) extra.systemAddendum = [extra.systemAddendum, lock].filter(Boolean).join('\n\n');
     return {cwd: this.dir, auth: this.auth, abortController, extra};
+  }
+
+  // the locked characters' images, handed to builders like user assets so they can staticFile() them
+  characterAssets(have = []) {
+    const srcs = (this.project.characters ?? []).flatMap((c) => [c.cutout, ...c.refs]).filter(Boolean);
+    return this.resolveAssets([...new Set(srcs)].filter((s) => !have.some((a) => a.src === s)));
+  }
+
+  // What every agent is told while characters are locked (project.characters, set with lock_character).
+  characterNote() {
+    const cs = this.project.characters ?? [];
+    if (!cs.length) return '';
+    return `Character lock: these characters must look exactly the same in every shot (face style, hair, outfit, colours, accessories, proportions). Never redesign them.
+${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. References: ${c.refs.join(', ')}${c.cutout ? `; clean cut-out: ${c.cutout}` : ''}`).join('\n')}
+- Generating (Higgsfield): upload the references with upload_to_higgsfield and pass them as the first references of every generation that shows the character; say in the prompt what to take from them (look and outfit) and what to ignore (backdrop).
+- Motion graphics: use the cut-out (or the reference) via staticFile, never a redrawn version.
+- Frame treatments (aura, blank frames) go on the locked main character's cut-out.`;
+  }
+
+  // lock_character / unlock_character for the agents that plan, edit or generate
+  characterTools(agent) {
+    const edit = (label, fn) => this.apply(fn, `${agent.name}: ${label}`, agent);
+    return [
+      tool('lock_character', 'Lock a recurring character (the main character, a mascot, a presenter) so every agent keeps their look identical across shots: the references go into every generation and every brief. Use images from the media bin; cutout=true also makes a clean transparent cut-out of the first reference.', {
+        name: z.string().min(1).max(40), description: z.string().max(1000).describe('The look in words: hair, outfit top to bottom, colours, accessories, proportions'),
+        refs: z.array(z.string()).min(1).max(6).describe('Media bin images (src) that show the character'), cutout: z.boolean().optional(),
+      }, guard(async ({name, description, refs, cutout}) => {
+        let cut;
+        if (cutout) {
+          const r = await this.cutout([refs[0]], {subject: 'person', prefix: 'char', actor: agent, say: (text) => this.update(agent, {type: 'text', text})});
+          cut = r.find((x) => x.width)?.src;
+        }
+        const others = (this.project.characters ?? []).filter((c) => c.name.toLowerCase() !== name.toLowerCase());
+        edit(`lock character ${name}`, (p) => T.setCharacters(p, [...others, {name, description, refs, ...(cut && {cutout: cut})}]));
+        return {locked: this.project.characters};
+      })),
+      tool('unlock_character', 'Remove a locked character.', {name: z.string()}, guard(async ({name}) => {
+        edit(`unlock character ${name}`, (p) => T.setCharacters(p, (p.characters ?? []).filter((c) => c.name.toLowerCase() !== name.toLowerCase())));
+        return {locked: this.project.characters ?? []};
+      })),
+    ];
   }
 
   // Generation connectors for agents that can make media (Editor, Director, Orchestrator, generate specialists).
@@ -866,7 +912,7 @@ export class Studio extends EventEmitter {
     const {fps, width, height} = this.project;
     const look = this.sceneEyes(agent, shot);
     try {
-      const run = (extraNotes) => this.drive(agent, worker({...this.common(agent, `${shot.brief}\n${notes ?? ''}`), model: agent.model, rules: this.rules[agent.role], style, shot: {...shot, durationInFrames: clip?.duration ?? shot.durationInFrames}, fps, width, height, notes: [notes, extraNotes].filter(Boolean).join('\n\n'), assets, mcpServers: {scene: look.server}, mcpTools: look.names}));
+      const run = (extraNotes) => this.drive(agent, worker({...this.common(agent, `${shot.brief}\n${notes ?? ''}`), model: agent.model, rules: this.rules[agent.role], style, shot: {...shot, durationInFrames: clip?.duration ?? shot.durationInFrames}, fps, width, height, notes: [notes, extraNotes].filter(Boolean).join('\n\n'), assets: [...assets, ...this.characterAssets(assets)], mcpServers: {scene: look.server}, mcpTools: look.names}));
       await run();
       // a missing package breaks the preview and export: send it straight back once
       const bad = P.badImports(this.dir, shot.name);
@@ -983,6 +1029,7 @@ export class Studio extends EventEmitter {
       }
     };
     return [
+      ...this.characterTools(agent),
       tool('set_theme', `Brand theme every motion graphic and the captions use (scenes read it with useTheme()). Set it once, before graphics are built. Pick fonts for the mood of the video (see the font guide in your instructions); never default to Inter. The user's own fonts: ${P.listUserFonts().map((f) => f.name).join(', ') || 'none'}.`, {
         accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), accent2: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), bg: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), surface: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), text: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), muted: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
         font: z.string().optional().describe('Display / headline font'), body: z.string().optional().describe('Body / caption-detail font'),
@@ -996,7 +1043,7 @@ export class Studio extends EventEmitter {
         grade: z.enum(T.GRADES).optional(), grain: z.number().min(0).max(1).optional(), vignette: z.number().min(0).max(1).optional(), contrast: z.number().min(0.5).max(1.6).optional(), saturation: z.number().min(0).max(2).optional(),
       }, guard(async (look) => (edit('look', (p) => T.setLook(p, look)), this.project.look))),
       tool('smooth_cuts', 'Polish pass on the main footage track: every cut to a different take/shot gets a real transition (rotating kinds for the style), jump cuts inside one take alternate a punch-in so they read as a camera change, long shots get a slow push-in. sfx=true also lays an effect on each whip/zoom/flash/glitch transition (off by default). Run it after the cut is locked; re-run after re-ordering.', {
-        style: z.enum(['energetic', 'smooth', 'minimal']).optional().describe('energetic = whips, zooms, flashes (reels); smooth = crossfades, blurs, light leaks; minimal = short crossfades'),
+        style: z.enum(['energetic', 'smooth', 'minimal', 'slides']).optional().describe('energetic = whips, zooms, flashes (reels); smooth = crossfades, blurs, light leaks; minimal = short crossfades; slides = smooth in-frame slides and inset panels (lists, sequences, before/after)'),
         frames: z.number().int().min(2).max(30).optional(), sfx: z.boolean().optional().describe('Default false: a sound on every transition is the tell-tale AI edit. Add effects only on the few real moments with add_sfx.'), track: z.string().optional(),
       }, guard(async ({style = 'energetic', frames, sfx: withSfx = false, track}) => {
         let cuts = [];
@@ -1168,9 +1215,10 @@ export class Studio extends EventEmitter {
       fadeOut: z.number().int().min(0).optional(),
       transition: z.enum(['fade', 'slide', 'zoom', 'wipe']).optional().describe('How fadeIn/fadeOut frames animate (visual clips)'),
       speed: z.number().min(0.25).max(4).optional().describe('Playback rate for video/audio; set duration to keep the same source span'),
-      transitionIn: z.object({type: z.enum(T.TRANSITIONS), frames: z.number().int().min(2).max(60)}).nullable().optional().describe('Real transition from the clip right before this one on the same track, centred on the cut (both clips stay on screen through it). whip/whip-up = fast pan with motion blur, zoom = zoom-through, flash = white flash, glitch, blur, push, crossfade, light-leak, dip = through black. 6-12 frames for reels.'),
+      transitionIn: z.object({type: z.enum(T.TRANSITIONS), frames: z.number().int().min(2).max(60)}).nullable().optional().describe('Real transition from the clip right before this one on the same track, centred on the cut (both clips stay on screen through it). whip/whip-up = fast pan with motion blur, slide/slide-up = smooth in-frame slide (both shots travel together), panel = next shot slides in as an inset card then opens to full frame, zoom = zoom-through, flash = white flash, glitch, blur, push, crossfade, light-leak, dip = through black. 6-12 frames for reels.'),
       motion: z.enum(T.MOTIONS).optional().describe('Camera move over the clip: push-in/pull-out (slow zoom), drift-left/right, handheld (organic shake), punch (static punch-in, e.g. alternate on jump cuts)'),
       motionAmount: z.number().min(0).max(0.5).optional().describe('Strength of the motion, default 0.08 (punch 0.12)'),
+      textFx: z.enum(T.TEXT_FX).nullable().optional().describe('text clips: extruded 3D sparkle type (chrome, gold, candy, ice, accent). Only for a hook word, title or payoff, 1-3 words, fontSize 120-220; use a heavy display font (Bowlby One, Luckiest Guy, Bagel Fat One, Titan One, Anton)'),
       name: z.string().optional(),
     };
     const patchShape = Object.fromEntries(Object.entries(clipShape).filter(([k]) => k !== 'type').map(([k, v]) => [k, v.optional()]));
@@ -1633,6 +1681,131 @@ export class Studio extends EventEmitter {
     }
   }
 
+  // ---- frame treatments: impact frames, main-character aura, blank frames, slides, 3D titles ----
+  // Every frame here is a timeline frame; clip.fx stores them from the clip start (core/timeline.mjs FX_TYPES).
+  visualTools(agent) {
+    const edit = (label, fn) => this.apply(fn, `${agent.name}: ${label}`, agent);
+    const fps = () => this.project.fps;
+    const clipAt = (id) => this.project.clips.find((c) => c.id === id) ?? (() => {
+      throw new Error(`No clip ${id}`);
+    })();
+    const inClip = (c, at, frames) => {
+      const local = at - c.start;
+      if (local < 0 || local + frames > c.duration) throw new Error(`Frames ${at}-${at + frames} fall outside clip ${c.id} (${c.start}-${c.start + c.duration})`);
+      return local;
+    };
+    // add one treatment, replacing any of the same kind it overlaps
+    const addFx = (c, entry) => {
+      const keep = (c.fx ?? []).filter((f) => f.type !== entry.type || f.at + f.frames <= entry.at || entry.at + entry.frames <= f.at);
+      edit(`${entry.type} on ${c.id} at ${c.start + entry.at}`, (p) => T.updateClip(p, c.id, {fx: [...keep, entry].sort((a, b) => a.at - b.at)}));
+      this.update(agent, {type: 'focus', clipId: c.id});
+    };
+    // the subject cut-out of a video clip, made on first use (AI matting of the clip's frames)
+    const cutOut = async (c, subject) => {
+      if (c.alpha) return c;
+      const have = this.project.clips.find((x) => x.matteOf === c.id);
+      if (have) return have;
+      if (c.type !== 'video') throw new Error('Aura and blank frames need a video clip of the character (or its cut-out)');
+      if (c.duration / fps() > 30) throw new Error('That clip is long; split out the few seconds you need first (cutting out takes about 0.3 s per frame)');
+      const r = await this.subjectMatte(c.id, {subject, actor: agent, say: (text) => this.update(agent, {type: 'text', text})});
+      return clipAt(r.subjectClip);
+    };
+    const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+    return [
+      tool('impact_frames', 'Anime impact frames on a hit: 2-4 frames of high-contrast mono (or inverting) picture with radial speed lines, a white flash on the first frame and a shake. Use only on real hits (a beat drop, a punch-in, a reveal), 2-5 times per 30 s. It is applied to the clip and to its subject cut-out if there is one.', {
+        clipId: z.string(), at: z.number().int().min(0).describe('Timeline frame where the hit lands'), frames: z.number().int().min(1).max(8).optional().describe('Default 3'),
+        style: z.enum(T.IMPACT_STYLES).optional().describe('mono (default), invert (alternates negative), tint (mono washed with a colour)'), color: hex.optional(),
+        lines: z.boolean().optional().describe('Speed lines, default true'), shake: z.number().min(0).max(1).optional(),
+      }, guard(async ({clipId, at, frames = 3, style = 'mono', color, lines, shake}) => {
+        const c = clipAt(clipId);
+        const entry = {type: 'impact', at: inClip(c, at, frames), frames, style, ...(color && {color}), ...(lines === false && {lines: false}), ...(shake !== undefined && {shake})};
+        addFx(c, entry);
+        // the footage and its cut-out flash together
+        const twin = c.matteOf ? this.project.clips.find((x) => x.id === c.matteOf) : this.project.clips.find((x) => x.matteOf === c.id);
+        if (twin && at >= twin.start && at + frames <= twin.start + twin.duration) addFx(twin, {...entry, at: at - twin.start});
+        return {clip: clipId, frames: [at, at + frames], alsoOn: twin?.id ?? null};
+      })),
+      tool('main_character_aura', 'Main-character aura: a glowing outline that follows the person, the background dimmed, optional light rays behind them. For the hero\'s strongest moments (a reveal, a power pose, the payoff), 1-3 times per video, 0.5-2 s each. Cuts the subject out of the clip first if it has no cut-out yet (slow on first use).', {
+        clipId: z.string().describe('The video clip of the character (or its cut-out)'), at: z.number().int().min(0), frames: z.number().int().min(6).max(90),
+        color: hex.optional().describe('Default: theme accent'), strength: z.number().min(0).max(1).optional(), rays: z.boolean().optional(), dim: z.number().min(0).max(1).optional(),
+        subject: z.enum(['person', 'object']).optional(),
+      }, guard(async ({clipId, at, frames, color, strength, rays, dim, subject = 'person'}) => {
+        const m = await cutOut(clipAt(clipId), subject);
+        addFx(m, {type: 'aura', at: inClip(m, at, frames), frames, ...(color && {color}), ...(strength !== undefined && {strength}), ...(rays && {rays}), ...(dim !== undefined && {dim})});
+        return {cutout: m.id, frames: [at, at + frames]};
+      })),
+      tool('blank_frames', 'Blank character frames: for a few frames the character becomes a flat silhouette (one colour) on a plain background. A beat between an impact and a reveal, or on a drop. 2-8 frames, 1-2 times per video. Cuts the subject out first if needed.', {
+        clipId: z.string(), at: z.number().int().min(0), frames: z.number().int().min(1).max(12).optional().describe('Default 4'),
+        fill: hex.optional().describe('Silhouette colour, default #ffffff'), bg: hex.optional().describe('Background colour, default #000000'), outline: z.boolean().optional(),
+        subject: z.enum(['person', 'object']).optional(),
+      }, guard(async ({clipId, at, frames = 4, fill, bg, outline, subject = 'person'}) => {
+        const m = await cutOut(clipAt(clipId), subject);
+        addFx(m, {type: 'blank', at: inClip(m, at, frames), frames, ...(fill && {fill}), ...(bg && {bg}), ...(outline && {outline})});
+        return {cutout: m.id, frames: [at, at + frames]};
+      })),
+      tool('slide_between', 'A smooth slide into this clip from the clip right before it on the same track: slide (horizontal, both shots travel together), slide-up (vertical) or panel (the next shot slides in as an inset card, then opens to full frame). For related shots: a list, a sequence, before/after.', {
+        clipId: z.string().describe('The incoming clip'), type: z.enum(['slide', 'slide-up', 'panel']).optional(), frames: z.number().int().min(6).max(30).optional().describe('Default 16'),
+      }, guard(async ({clipId, type = 'slide', frames = 16}) => {
+        const c = clipAt(clipId);
+        if (!T.transitionPartner(this.project, {...c, transitionIn: {type, frames}})) throw new Error('No clip ends exactly where this one starts on its track; a slide needs two touching clips');
+        edit(`${type} into ${clipId}`, (p) => T.updateClip(p, clipId, {transitionIn: {type, frames}}));
+        return {clip: clipId, transition: type, frames};
+      })),
+      tool('title_3d', 'Extruded 3D sparkle text on the top layer: chrome, gold, candy, ice or the theme accent, with a glint and twinkling sparkles. For the hook word, a title or the payoff word only (1-3 words), at most 2-3 times per video.', {
+        text: z.string().min(1).max(30), at: z.number().int().min(0), duration: z.number().int().min(10),
+        face: z.enum(['chrome', 'gold', 'candy', 'ice', 'accent']).optional(), font: z.string().optional().describe('Heavy display font, default Bowlby One'),
+        fontSize: z.number().min(60).max(400).optional(), align: z.enum(['top', 'center', 'bottom']).optional(), y: z.number().optional().describe('Offset in px from the aligned position'),
+      }, guard(async ({text, at, duration, face = 'chrome', font = 'Bowlby One', fontSize, align = 'top', y = 0}) => {
+        const clip = {type: 'text', text, start: at, duration, font, fontSize: fontSize ?? Math.round(this.project.width * 0.16), align, y, textFx: `3d-${face}`, name: `3D · ${text}`};
+        let id;
+        edit(`3D title "${text}"`, (p) => {
+          // the top-most video track that is free there, or a new track on top
+          for (const t of p.tracks.filter((x) => x.kind === 'video')) {
+            try {
+              const r = T.addClip(p, {...clip, track: t.id});
+              id = r.clip.id;
+              return r.project;
+            } catch {}
+          }
+          const nt = T.addTrack(p, 'video');
+          const r = T.addClip(nt.project, {...clip, track: nt.track.id});
+          id = r.clip.id;
+          return r.project;
+        });
+        this.update(agent, {type: 'focus', clipId: id});
+        return {id};
+      })),
+      tool('clear_fx', 'Remove frame treatments from a clip (all, or one kind).', {clipId: z.string(), type: z.enum(T.FX_TYPES).optional()}, guard(async ({clipId, type}) => {
+        const c = clipAt(clipId);
+        const fx = (c.fx ?? []).filter((f) => type && f.type !== type);
+        edit(`clear fx on ${clipId}`, (p) => T.updateClip(p, clipId, {fx: fx.length ? fx : undefined}));
+        return {remaining: fx.length};
+      })),
+    ];
+  }
+
+  // The Visual Director: looks at the whole cut and decides which frames get which treatment.
+  async visualDirect({task, directions = [], parent}) {
+    const agent = this.spawn('visual', 'Visual Director', {parent, purpose: task.slice(0, 4000)});
+    this.retryable(agent, () => this.visualDirect({task, directions}), {kind: 'visual', args: {task, directions}});
+    const look = ['inspect_media', 'transcribe_media', 'watch_timeline', 'find_moments', 'pick_highlights'];
+    const tools = this.withUser(agent, [
+      tool('get_timeline', 'Tracks, clips (with their fx), media, theme and locked characters.', {}, guard(async () => ({...JSON.parse(T.describe(this.project)), seconds: +(T.projectDuration(this.project) / this.project.fps).toFixed(2), media: this.project.media.map(({src, type, duration}) => ({src, type, seconds: duration}))}))),
+      ...this.visionTools(agent).filter((t) => look.includes(t.name)),
+      ...this.visualTools(agent),
+      ...this.characterTools(agent),
+    ]);
+    const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools});
+    try {
+      const r = await this.drive(agent, visualDirector({...this.common(agent, task), model: agent.model, rules: this.rules.visual, task, directions, timeline: T.describe(this.project), mcpServers: {studio: server}, mcpTools: tools.map((t) => `mcp__studio__${t.name}`)}));
+      const moments = r.output?.moments ?? [];
+      for (const m of moments) this.log({agent: agent.name, agentId: agent.id, role: 'visual', kind: 'note', detail: `${m.seconds}s ${m.treatment}: ${m.why}`});
+      return {moments, report: r.output?.summary ?? r.text ?? ''};
+    } finally {
+      await P.commit(this.dir, `Visual Director: ${task.slice(0, 60)}`);
+    }
+  }
+
   // The Director in charge of the reel: it makes the creative calls and runs the Editor, the Builders and the music team.
   async directReel({brief, tasks = [], directions = [], assets: srcs = [], parent}) {
     const agent = this.spawn('director', 'Director', {parent, purpose: brief.slice(0, 4000)});
@@ -1664,6 +1837,13 @@ export class Studio extends EventEmitter {
         say('Handing the cut to the Editor…');
         const r = await this.edit({instruction, directions, assets: allSrcs(), parent: agent});
         return {report: r?.text ?? '', timeline: JSON.parse(T.describe(this.project))};
+      })),
+      tool('visual_direction', 'The Visual Director: watches the whole cut and decides which frames get which treatment (impact frames on hits, main-character aura, blank character frames, smooth slides, 3D sparkle titles), applies them within a budget and checks the result. Call it once, after the cut and the music are locked and before captions.', {
+        brief: z.string().describe('The look you want, the hero, the moments that matter (seconds), how hard to push it'),
+      }, guard(async ({brief: task}) => {
+        say('Handing the frames to the Visual Director…');
+        const r = await this.visualDirect({task, directions, parent: agent});
+        return {moments: r.moments, report: r.report, timeline: JSON.parse(T.describe(this.project))};
       })),
       tool('soundtrack', 'The music team: the Music Researcher decides the soundtrack (trends, reference tracks, BPM, drops), the Soundtrack Finder gets a free openly licensed track that matches, lays it under the video ducked under the voice and lines up the drops. Describe the feel and the seconds where the music must hit.', {
         brief: z.string(), commercial: z.boolean().optional().describe('false only when the user says the video is non-commercial (allows NC licenses)'),
@@ -1709,6 +1889,7 @@ export class Studio extends EventEmitter {
         if (!r.isError) for (const f of JSON.parse(r.content[0].text).stills ?? []) made.add(f.src);
         return r;
       }} : t)),
+      ...this.characterTools(agent),
       ...this.productTools(agent).map((t) => ({...t, handler: async (a) => {
         const r = await t.handler(a);
         const j = !r.isError && JSON.parse(r.content[0].text);
@@ -1723,7 +1904,7 @@ export class Studio extends EventEmitter {
         return {title: ref.title, direction: ref.prompt};
       })),
       tool('set_tasks', 'Publish or update the task board: every task with its owner and status. Call it after dividing the goal and again as tasks finish.', {
-        tasks: z.array(z.object({title: z.string(), owner: z.enum(['director', 'editor', 'builders', 'music', 'specialist', 'orchestrator']), detail: z.string().optional(), status: z.enum(['todo', 'doing', 'done', 'blocked']).optional()})).min(1).max(20),
+        tasks: z.array(z.object({title: z.string(), owner: z.enum(['director', 'editor', 'builders', 'music', 'visual', 'specialist', 'orchestrator']), detail: z.string().optional(), status: z.enum(['todo', 'doing', 'done', 'blocked']).optional()})).min(1).max(20),
       }, guard(async ({tasks}) => {
         board = tasks.map((t) => ({...t, status: t.status ?? 'todo'}));
         const mark = {todo: '[ ]', doing: '[~]', done: '[x]', blocked: '[!]'};

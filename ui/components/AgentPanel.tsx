@@ -13,12 +13,13 @@ type Props = {
   focus: number; onCollapse: () => void; view: 'sidebar' | 'full'; onView: (v: 'sidebar' | 'full') => void; autoBrief?: {text: string; n: number} | null; previewUrl: string;
 };
 
-const ROLE_LABEL: Record<Agent['role'], string> = {orchestrator: 'Divides the work', director: 'In charge of the reel', builder: 'Builds a scene', reviewer: 'Audits the result', editor: 'Edits the timeline', scout: 'Breaks down a reference', specialist: 'Specialist', music: 'Researches the soundtrack', soundtrack: 'Finds and lays in the track'};
+const ROLE_LABEL: Record<Agent['role'], string> = {orchestrator: 'Divides the work', director: 'In charge of the reel', builder: 'Builds a scene', reviewer: 'Audits the result', editor: 'Edits the timeline', scout: 'Breaks down a reference', specialist: 'Specialist', music: 'Researches the soundtrack', soundtrack: 'Finds and lays in the track', visual: 'Picks the signature frames'};
 
 // Built-in @mentions; user-made agents are listed after these.
 const BUILTIN = [
   {name: 'orchestrator', role: 'orchestrator' as Role, desc: 'Give it a goal; it runs the whole team itself'},
   {name: 'director', role: 'director' as Role, desc: 'Plans a new video from your brief'},
+  {name: 'visual', role: 'visual' as Role, desc: 'Picks and applies the signature frames: impact, aura, blank frames, slides, 3D titles'},
   {name: 'editor', role: 'editor' as Role, desc: 'Cuts, trims and layers the timeline'},
   {name: 'scout', role: 'scout' as Role, desc: 'Turns a reel or video into a style direction'},
 ];
@@ -251,6 +252,11 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
       if (url) await inspire({url}, note);
       for (const src of videos) await inspire({src}, note);
       return;
+    }
+    if (who?.name === 'visual') {
+      setText('');
+      await track('Visual Director is picking the frames…', run(call('agent:visual', {brief, directions})));
+      return onFinished();
     }
     if (who?.custom || who?.name === 'editor') {
       setText('');

@@ -119,7 +119,7 @@ const dumpHiggsfieldTools = async () => {
 const AGENT_CAPS = ['research', 'vision', 'audio', 'timeline', 'motion', 'product', 'generate'];
 function cleanAgent({name, instructions, model, capabilities} = {}) {
   if (!/^[A-Za-z][\w-]{1,23}$/.test(name ?? '')) throw new Error('Agent names start with a letter and use letters, numbers, - or _ (2-24 characters)');
-  if (['director', 'editor', 'scout', 'builder', 'reviewer', 'orchestrator', 'specialist', 'music', 'soundtrack'].includes(name.toLowerCase())) throw new Error(`@${name} is a built-in agent`);
+  if (['director', 'editor', 'scout', 'builder', 'reviewer', 'orchestrator', 'specialist', 'music', 'soundtrack', 'visual'].includes(name.toLowerCase())) throw new Error(`@${name} is a built-in agent`);
   if (!String(instructions ?? '').trim()) throw new Error('Describe what the agent should do');
   if (!AVAILABLE_MODELS.includes(model)) throw new Error('Pick a model');
   const caps = Array.isArray(capabilities) ? [...new Set(capabilities.filter((c) => AGENT_CAPS.includes(c)))] : undefined;
@@ -127,7 +127,7 @@ function cleanAgent({name, instructions, model, capabilities} = {}) {
 }
 
 // ---- settings: parallelism and the model each agent role runs on ----
-const ROLES = ['orchestrator', 'director', 'builder', 'reviewer', 'editor', 'scout', 'specialist', 'music', 'soundtrack'];
+const ROLES = ['orchestrator', 'director', 'builder', 'reviewer', 'editor', 'scout', 'specialist', 'music', 'soundtrack', 'visual'];
 const writeSettings = (s) => fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2));
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function readSettings() {
@@ -246,6 +246,8 @@ const handlers = {
   },
   // the music team on its own: research the soundtrack, find a free licensed track, lay it in
   'agent:soundtrack': ({brief, directions, commercial} = {}) => agentJob(`Soundtrack: ${clip(brief || 'find the right track')}`, () => need().soundtrack({task: String(brief || 'Research and lay in the right soundtrack for this video.'), directions: Array.isArray(directions) ? directions : [], commercial: commercial !== false})),
+  // the Visual Director on its own: signature frame treatments across the current cut
+  'agent:visual': ({brief, directions} = {}) => agentJob(`Visual Director: ${clip(brief || 'signature frames')}`, () => need().visualDirect({task: String(brief || 'Pick and apply the signature frames for this cut.'), directions: Array.isArray(directions) ? directions : []})),
   'agent:orchestrate': ({goal, directions, assets} = {}) => {
     if (!goal?.trim()) throw new Error('Describe the goal for the Orchestrator');
     // never cut a brief silently: scripts usually sit at the end of it

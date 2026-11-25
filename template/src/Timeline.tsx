@@ -1,6 +1,6 @@
 import React, {createContext, useContext} from 'react';
-import {AbsoluteFill, Audio, Easing, Freeze, Img, interpolate, OffthreadVideo, random, Sequence, staticFile, useCurrentFrame} from 'remotion';
-import {Captions, Grain, noise, ThemeContext, Vignette} from './kit';
+import {AbsoluteFill, Audio, Easing, Freeze, Img, interpolate, OffthreadVideo, random, Sequence, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
+import {Captions, Grain, noise, Text3D, ThemeContext, Vignette} from './kit';
 import {font} from './kit/fonts';
 
 type Clip = Record<string, any> & {id: string; track: string; type: string; start: number; duration: number};
@@ -55,7 +55,7 @@ type Fx = {type: string; frames: number; cut: number};
 const inOut = Easing.bezier(0.65, 0, 0.35, 1);
 const out = Easing.bezier(0.16, 1, 0.3, 1);
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-type Style = {opacity?: number; transform?: string; filter?: string; blur?: [number, number]; overlay?: React.ReactNode; hidden?: boolean};
+type Style = {opacity?: number; transform?: string; filter?: string; blur?: [number, number]; overlay?: React.ReactNode; hidden?: boolean; radius?: number};
 
 function transitionStyle(type: string, role: 'in' | 'out', p: number, seed: string, f: number): Style {
   const a = clamp01(p * 2); // first half
@@ -97,6 +97,21 @@ function transitionStyle(type: string, role: 'in' | 'out', p: number, seed: stri
         )};
       return role === 'out' ? {...base, hidden: p >= 0.5} : {...base, hidden: p < 0.5};
     }
+    case 'slide':
+    case 'slide-up': {
+      // both pictures travel together, one continuous move, with a touch of motion blur at full speed
+      const e = Easing.bezier(0.76, 0, 0.24, 1)(p);
+      const v = type === 'slide-up';
+      const off = role === 'out' ? -e * 100 : (1 - e) * 100;
+      return {transform: v ? `translateY(${off}%)` : `translateX(${off}%)`, blur: v ? [0, 26 * bell] : [26 * bell, 0]};
+    }
+    case 'panel': {
+      // the next shot slides in as an inset card over the current one, then opens to full frame
+      if (role === 'out') return {filter: `brightness(${1 - 0.45 * clamp01(p * 1.6)})`, transform: `scale(${1 - 0.05 * inOut(p)})`};
+      const x = (1 - out(a)) * 115;
+      const sc = 0.62 + 0.38 * inOut(b);
+      return {transform: `translateX(${x}%) scale(${sc})`, radius: 56 * (1 - inOut(b))};
+    }
     case 'light-leak':
       return role === 'in'
         ? {opacity: inOut(p), overlay: <AbsoluteFill style={{mixBlendMode: 'screen', opacity: bell * 0.9, background: `radial-gradient(70% 60% at ${20 + p * 60}% 40%, rgba(255,170,80,0.95), rgba(255,60,90,0.45) 45%, transparent 75%)`}} />}
@@ -106,11 +121,92 @@ function transitionStyle(type: string, role: 'in' | 'out', p: number, seed: stri
   }
 }
 
+// ---------- frame treatments (clip.fx) ----------
+type ClipFx = {type: 'impact' | 'aura' | 'blank'; at: number; frames: number; style?: string; color?: string; lines?: boolean; shake?: number; strength?: number; rays?: boolean; dim?: number; fill?: string; bg?: string; outline?: boolean};
+type FxLook = {filter?: string; transform?: string; overlay?: React.ReactNode; underlay?: React.ReactNode; defs?: React.ReactNode};
+
+// Speed lines for impact frames: thin wedges converging on a point, re-drawn every frame so they crackle.
+const SpeedLines: React.FC<{seed: string; color: string; cx?: number; cy?: number}> = ({seed, color, cx = 50, cy = 46}) => {
+  const n = 64;
+  const poly: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + (random(`${seed}a${i}`) - 0.5) * 0.09;
+    const w = 0.004 + random(`${seed}w${i}`) * 0.016;
+    const r = 26 + random(`${seed}r${i}`) * 22;
+    const R = 160;
+    const pt = (ang: number, rad: number) => `${(cx + Math.cos(ang) * rad).toFixed(2)},${(cy + Math.sin(ang) * rad).toFixed(2)}`;
+    if (random(`${seed}k${i}`) > 0.18) poly.push(`${pt(a - w, R)} ${pt(a + w, R)} ${pt(a, r)}`);
+  }
+  return (
+    <AbsoluteFill>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{width: '100%', height: '100%'}}>
+        {poly.map((pts, i) => <polygon key={i} points={pts} fill={color} />)}
+      </svg>
+    </AbsoluteFill>
+  );
+};
+
+function fxLook(c: Clip, f: ClipFx, local: number, accent: string, height: number): FxLook {
+  const k = local - f.at;
+  const p = k / Math.max(1, f.frames);
+  if (f.type === 'impact') {
+    const invert = f.style === 'invert' && k % 2 === 0;
+    const filter = `grayscale(1) contrast(4) brightness(1.1)${invert ? ' invert(1)' : ''}`;
+    const sh = (f.shake ?? 0.5) * 24;
+    const jx = (random(`${c.id}sx${local}`) * 2 - 1) * sh, jy = (random(`${c.id}sy${local}`) * 2 - 1) * sh * 0.6;
+    const transform = `translate(${jx}px, ${jy}px) scale(${1 + 0.06 * (1 - p)})`;
+    // a cut-out on top of its footage only takes the look; the lines and flash come from the footage below it
+    if (c.alpha) return {filter, transform};
+    return {
+      filter, transform,
+      overlay: (
+        <>
+          {f.style === 'tint' && <AbsoluteFill style={{background: f.color ?? accent, mixBlendMode: 'multiply'}} />}
+          {f.lines !== false && <SpeedLines seed={`${c.id}${local}`} color={invert ? '#fff' : '#000'} />}
+          {k === 0 && <AbsoluteFill style={{background: '#fff', opacity: 0.85}} />}
+        </>
+      ),
+    };
+  }
+  const ramp = clamp01(Math.min((k + 1) / 6, (f.frames - k) / 6));
+  if (f.type === 'aura') {
+    const s = (f.strength ?? 0.7) * ramp * (1 + 0.15 * noise(`${c.id}au`, local / 9));
+    const color = f.color ?? accent;
+    const r = height * 0.01 * s;
+    // a hot rim close to the edge, then two wider falloffs
+    const filter = `drop-shadow(0 0 ${r * 0.5}px #ffffff) drop-shadow(0 0 ${r * 0.8}px ${color}) drop-shadow(0 0 ${r * 0.8}px ${color}) drop-shadow(0 0 ${r * 3}px ${color}) drop-shadow(0 0 ${r * 8}px ${color})`;
+    return {
+      filter,
+      underlay: (
+        <>
+          <AbsoluteFill style={{background: '#000', opacity: (f.dim ?? 0.35) * ramp}} />
+          {f.rays && (
+            <AbsoluteFill style={{mixBlendMode: 'screen', opacity: 0.8 * ramp, background: `repeating-conic-gradient(from ${local * 0.6}deg at 50% 42%, ${color}cc 0deg 4deg, transparent 4deg 15deg)`, maskImage: 'radial-gradient(60% 55% at 50% 42%, #000 20%, transparent 75%)', WebkitMaskImage: 'radial-gradient(60% 55% at 50% 42%, #000 20%, transparent 75%)'}} />
+          )}
+        </>
+      ),
+    };
+  }
+  // blank: the subject as one flat colour on a plain background
+  const id = `blank-${c.id}`;
+  return {
+    filter: `url(#${id})${f.outline ? ` drop-shadow(0 0 3px ${f.fill === '#000000' || !f.fill ? '#fff' : '#000'})` : ''}`,
+    defs: (
+      <svg style={{position: 'absolute', width: 0, height: 0}}>
+        <filter id={id} colorInterpolationFilters="sRGB"><feFlood floodColor={f.fill ?? '#ffffff'} /><feComposite in2="SourceAlpha" operator="in" /></filter>
+      </svg>
+    ),
+    underlay: <AbsoluteFill style={{background: f.bg ?? '#000000'}} />,
+  };
+}
+
 // mark: the clip's own on-screen box for the editor's select-and-drag (not on transition pre/post rolls)
 const Visual: React.FC<{c: Clip; from: number; tin?: Fx; tout?: Fx; mark?: boolean; children: React.ReactNode}> = ({c, from, tin, tout, mark, children}) => {
   const f = useCurrentFrame();
   const abs = from + f;
   const look = useContext(LookContext);
+  const theme = useContext(ThemeContext);
+  const {height} = useVideoConfig();
   const local = abs - c.start; // frames since this clip's own start (negative in a pre-roll, past duration in a post-roll)
   // legacy fades (fadeIn/fadeOut with transition kind) still work on their own
   const tIn = c.fadeIn ? interpolate(local, [0, c.fadeIn], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'}) : 1;
@@ -144,18 +240,24 @@ const Visual: React.FC<{c: Clip; from: number; tin?: Fx; tout?: Fx; mark?: boole
     if (p >= 0 && p < 1) fx = transitionStyle(tout.type, 'out', p, c.id, abs);
   }
   if (fx.hidden) return null;
+  // frame treatments active on this frame (only inside the clip's own frames, not on transition rolls)
+  const active = (c.fx as ClipFx[] | undefined)?.find((f) => local >= f.at && local < f.at + f.frames);
+  const tr = active ? fxLook(c, active, local, theme.accent ?? '#FFD400', height) : {};
   const graded = c.type === 'video' || c.type === 'image' ? gradeFilter(look) : '';
   const blurId = fx.blur && (fx.blur[0] > 0.5 || fx.blur[1] > 0.5) ? `db-${c.id}-${abs}` : null;
-  const filter = [graded, fx.filter, blurId && `url(#${blurId})`].filter(Boolean).join(' ') || undefined;
+  const filter = [graded, fx.filter, tr.filter, blurId && `url(#${blurId})`].filter(Boolean).join(' ') || undefined;
   return (
-    <AbsoluteFill data-clip-box={mark && c.type !== 'text' && c.type !== 'captions' ? c.id : undefined} style={{opacity: (c.opacity ?? 1) * fade * (fx.opacity ?? 1), clipPath: wipe, overflow: 'hidden', transform: `${fx.transform ?? ''} translate(calc(${slide}% + ${c.x ?? 0}px), ${c.y ?? 0}px) scale(${(c.scale ?? 1) * zoom})`}}>
+    <AbsoluteFill data-clip-box={mark && c.type !== 'text' && c.type !== 'captions' ? c.id : undefined} style={{opacity: (c.opacity ?? 1) * fade * (fx.opacity ?? 1), clipPath: wipe, overflow: 'hidden', borderRadius: fx.radius || undefined, boxShadow: fx.radius ? '0 30px 80px rgba(0,0,0,.55)' : undefined, transform: `${fx.transform ?? ''} translate(calc(${slide}% + ${c.x ?? 0}px), ${c.y ?? 0}px) scale(${(c.scale ?? 1) * zoom})`}}>
       {blurId && (
         <svg style={{position: 'absolute', width: 0, height: 0}}>
           <filter id={blurId} x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation={`${fx.blur![0]} ${fx.blur![1]}`} edgeMode="duplicate" /></filter>
         </svg>
       )}
-      <AbsoluteFill style={{transform: move || undefined, filter}}>{children}</AbsoluteFill>
+      {tr.defs}
+      {tr.underlay}
+      <AbsoluteFill style={{transform: [move, tr.transform].filter(Boolean).join(' ') || undefined, filter}}>{children}</AbsoluteFill>
       {fx.overlay}
+      {tr.overlay}
     </AbsoluteFill>
   );
 };
@@ -175,9 +277,15 @@ const SceneClip: React.FC<{c: Clip}> = ({c}) => {
 
 const TextClip: React.FC<{c: Clip; mark?: boolean}> = ({c, mark}) => (
   <AbsoluteFill style={{alignItems: 'center', justifyContent: c.align === 'top' ? 'flex-start' : c.align === 'center' ? 'center' : 'flex-end', padding: '6% 8%'}}>
+    {c.textFx ? (
+      <div data-clip-box={mark ? c.id : undefined} style={{textAlign: 'center'}}>
+        <Text3D text={c.text ?? ''} size={c.fontSize ?? 140} face={String(c.textFx).replace(/^3d-/, '') as any} family={c.font || 'display'} out={c.duration - 8} />
+      </div>
+    ) : (
     <div data-clip-box={mark ? c.id : undefined} style={{fontFamily: `${font(c.font || 'Inter')}, system-ui, sans-serif`, fontSize: c.fontSize ?? 64, fontWeight: c.fontWeight ?? 700, color: c.color ?? '#fff', background: c.background ?? 'transparent', padding: c.background ? '0.2em 0.5em' : 0, borderRadius: 12, textAlign: 'center', lineHeight: 1.2, textShadow: c.background ? 'none' : '0 2px 12px rgba(0,0,0,.6)', whiteSpace: 'pre-wrap'}}>
       {c.text}
     </div>
+    )}
   </AbsoluteFill>
 );
 

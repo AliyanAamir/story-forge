@@ -132,6 +132,7 @@ export const ROLE_SKILLS = {
   scout: RESEARCH,
   music: MUSIC,
   soundtrack: [...MUSIC, 'openmontage-sound-effects'],
+  visual: ['motion-design', 'hyperframes-motion-doctrine', 'reel-breakdown'],
 };
 // specialists get the skills of what they can do
 const CAP_SKILLS = {timeline: EDIT, motion: MOTION, audio: [...MUSIC, 'openmontage-sound-effects'], research: RESEARCH, vision: RESEARCH, product: ['motion-design', 'remotion-scenes'], generate: GENERATE};

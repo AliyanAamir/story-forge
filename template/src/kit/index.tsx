@@ -634,3 +634,80 @@ export const SplitScreen: React.FC<{panels: React.ReactNode[]; at?: number; stag
     </AbsoluteFill>
   );
 };
+
+// ---------- 3D type ----------
+// Extruded, bevelled display type with a metal / candy / ice face, a light glint and twinkling sparkles.
+// For hook words, titles and payoffs only (never body text). face "accent" builds the face from the theme accent.
+type Face = 'chrome' | 'gold' | 'candy' | 'ice' | 'accent';
+const FACES: Record<Exclude<Face, 'accent'>, {stops: string[]; side: string}> = {
+  chrome: {stops: ['#ffffff', '#cfd4dc', '#f7f9fb', '#7f8894', '#e6eaef'], side: '#3f454e'},
+  gold: {stops: ['#fff7c2', '#ffd84a', '#e3a300', '#fff0a0', '#8a5a00'], side: '#5e3a00'},
+  candy: {stops: ['#ffe6f7', '#ff7ad9', '#c03bff', '#ffd3f6', '#7a1fd1'], side: '#45107f'},
+  ice: {stops: ['#ffffff', '#c4f5ff', '#5fd3ff', '#eafdff', '#2a8fd6'], side: '#16497c'},
+};
+const STAR = 'M0 -1 C0.12 -0.12 0.12 -0.12 1 0 C0.12 0.12 0.12 0.12 0 1 C-0.12 0.12 -0.12 0.12 -1 0 C-0.12 -0.12 -0.12 -0.12 0 -1Z';
+
+export const Text3D: React.FC<{text: string; at?: number; out?: number; size?: number; face?: Face; depth?: number; sparkle?: number; glint?: boolean; family?: string; weight?: number; style?: React.CSSProperties}> = ({text, at = 0, out, size = 140, face = 'chrome', depth, sparkle = 0.6, glint = true, family = 'display', weight = 900, style}) => {
+  const f = useCurrentFrame();
+  const t = useTheme();
+  const enter = useSpring(at, {bouncy: true});
+  const exit = out === undefined ? 0 : tween(f, out, 8, ease.in);
+  const shown = Math.max(0, Math.min(1, enter)) * (1 - exit);
+  const fam = family === 'display' ? t.display : family === 'sans' ? t.sans : family === 'mono' ? t.mono : `${font(family)}, ${t.display}`;
+  const spec = face === 'accent'
+    ? {stops: ['#ffffff', `color-mix(in srgb, ${t.accent} 55%, white)`, t.accent, `color-mix(in srgb, ${t.accent} 35%, white)`, `color-mix(in srgb, ${t.accent} 60%, black)`], side: `color-mix(in srgb, ${t.accent} 35%, black)`}
+    : FACES[face] ?? FACES.chrome;
+  const d = Math.round((depth ?? Math.max(6, size * 0.09)) * Math.max(0, Math.min(1, enter)));
+  const extrude = Array.from({length: d}, (_, i) => `${((i + 1) * 0.35).toFixed(2)}px ${i + 1}px 0 ${spec.side}`).concat(`0 ${d + size * 0.06}px ${size * 0.12}px rgba(0,0,0,.45)`).join(', ');
+  const base: React.CSSProperties = {fontFamily: fam, fontSize: size, fontWeight: weight, lineHeight: 1, letterSpacing: '-0.01em', whiteSpace: 'pre', margin: 0};
+  const layer: React.CSSProperties = {...base, position: 'absolute', inset: 0};
+  const clipText = (background: string, extra: React.CSSProperties = {}): React.CSSProperties => ({...layer, background, WebkitBackgroundClip: 'text', backgroundClip: 'text', WebkitTextFillColor: 'transparent', color: 'transparent', ...extra});
+  const sweep = glint ? tween(f, at + 10, 26, ease.inOut) : 0;
+  const n = Math.round(4 + 10 * sparkle);
+  return (
+    <div style={{position: 'relative', display: 'inline-block', opacity: shown, transform: `translateY(${(1 - Math.min(1, enter)) * size * 0.3}px) scale(${0.6 + 0.4 * enter})`, ...style}}>
+      {/* extruded side, then a bevel highlight, the face, and the glint */}
+      <div style={{...base, color: spec.side, textShadow: extrude}}>{text}</div>
+      <div style={{...layer, color: 'rgba(255,255,255,.75)', transform: `translateY(${-size * 0.015}px)`}}>{text}</div>
+      <div style={clipText(`linear-gradient(180deg, ${spec.stops[0]} 0%, ${spec.stops[1]} 38%, ${spec.stops[2]} 52%, ${spec.stops[3]} 70%, ${spec.stops[4]} 100%)`)}>{text}</div>
+      {glint && sweep > 0 && sweep < 1 && <div style={clipText('linear-gradient(105deg, transparent 42%, rgba(255,255,255,.95) 50%, transparent 58%)', {backgroundSize: '250% 100%', backgroundPosition: `${150 - sweep * 200}% 0`})}>{text}</div>}
+      {sparkle > 0 && Array.from({length: n}, (_, i) => {
+        const x = -8 + random(`sx${text}${i}`) * 116;
+        const y = -18 + random(`sy${text}${i}`) * 136;
+        const ph = random(`sp${text}${i}`) * Math.PI * 2;
+        const tw = Math.pow(Math.max(0, Math.sin(f * 0.16 + ph)), 3) * shown;
+        const s = size * (0.14 + random(`ss${text}${i}`) * 0.16) * tw;
+        if (s < 0.5) return null;
+        return (
+          <svg key={i} viewBox="-1 -1 2 2" style={{position: 'absolute', left: `${x}%`, top: `${y}%`, width: s, height: s, transform: `translate(-50%, -50%) rotate(${f * 2 + ph * 40}deg)`, filter: `drop-shadow(0 0 ${s * 0.35}px #fff)`, mixBlendMode: 'screen', pointerEvents: 'none'}}>
+            <path d={STAR} fill="#fff" />
+          </svg>
+        );
+      })}
+    </div>
+  );
+};
+
+// ---------- smooth slides ----------
+// A set of frames that slide through the frame one after another, every `every` frames (left = horizontal, up = vertical).
+export const SlideStack: React.FC<{items: React.ReactNode[]; at?: number; every?: number; dur?: number; direction?: 'left' | 'up'}> = ({items, at = 0, every = 30, dur = 16, direction = 'left'}) => {
+  const f = useCurrentFrame();
+  const e = Easing.bezier(0.76, 0, 0.24, 1);
+  return (
+    <AbsoluteFill style={{overflow: 'hidden'}}>
+      {items.map((item, i) => {
+        const s = at + i * every;
+        const pin = i === 0 ? 1 : tween(f, s - dur, dur, e);
+        const pout = i < items.length - 1 ? tween(f, s + every - dur, dur, e) : 0;
+        if (pin <= 0 || pout >= 1) return null;
+        const off = (1 - pin) * 100 - pout * 100;
+        const speed = Math.sin(Math.PI * (pin < 1 ? pin : pout));
+        return (
+          <AbsoluteFill key={i} style={{transform: direction === 'up' ? `translateY(${off}%)` : `translateX(${off}%)`, filter: speed > 0.05 ? `blur(${(speed * 6).toFixed(1)}px)` : undefined}}>
+            {item}
+          </AbsoluteFill>
+        );
+      })}
+    </AbsoluteFill>
+  );
+};

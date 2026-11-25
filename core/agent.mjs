@@ -8,7 +8,7 @@ export const ICON_NAMES = ['check', 'x', 'dot', 'plus', 'minus', 'arrow-right', 
 // Default role routing. Fable needs usage credits on Pro/Max plans, so nothing defaults to it: Opus plans and builds,
 // Sonnet does the narrow jobs (auditing frames, music search, research) at a fraction of the plan usage.
 // Users can still pick any model per role in Settings; Fable falls back on its own when the plan can't run it.
-export const MODELS = {director: 'claude-opus-5-5', reviewer: 'claude-sonnet-5-5', worker: 'claude-opus-5-5', editor: 'claude-opus-5-5', orchestrator: 'claude-opus-5-5', specialist: 'claude-sonnet-5-5', music: 'claude-sonnet-5-5', soundtrack: 'claude-sonnet-5-5'};
+export const MODELS = {director: 'claude-opus-5-5', reviewer: 'claude-sonnet-5-5', worker: 'claude-opus-5-5', editor: 'claude-opus-5-5', orchestrator: 'claude-opus-5-5', specialist: 'claude-sonnet-5-5', music: 'claude-sonnet-5-5', soundtrack: 'claude-sonnet-5-5', visual: 'claude-opus-5-5'};
 export const AVAILABLE_MODELS = ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
 // When the plan can't run a model, the run moves to the next one down instead of failing.
 export const MODEL_FALLBACK = {'claude-fable-5-2': 'claude-opus-5-5', 'claude-opus-5-5': 'claude-sonnet-5-5'};
@@ -54,6 +54,7 @@ const KIT_DOC = `The motion kit (import {...} from '../src/kit'). Build from it,
 - Data: <ProgressBar value={0..1} at dur label />; <BarChart data={[{label, value}]} at suffix />; <Checklist items marks={['check','x','dot']} at step />; <Stat value label prefix suffix at />; <Chip at icon tone="accent|neutral|danger|success">text</Chip>.
 - Camera: <Camera push={0.06} drift={[x,y]} shake={0..1}><Layer depth={0..1}>…</Layer></Camera> gives the whole graphic a slow move and parallax.
 - Layout: useSafeArea() -> {top, bottom, side, width, height, vertical}; <Place place="top|upper|center|lower|bottom" align>…</Place> positions inside the safe area.
+- 3D type: <Text3D text at out size face="chrome|gold|candy|ice|accent" depth sparkle={0..1} glint family /> extruded, bevelled sparkle type for a hook word, title or payoff (1-3 words, heavy display font). Slides: <SlideStack items={[...]} at every direction="left|up" /> frames sliding smoothly through the frame one after another.
 - Ready-made: <Stamp text at out rotate />, <LowerThird title sub at out />, <SplitCompare left={{title, sub, icon}} right={{...}} winner at />, <TitleCard kicker title sub accent at />, <Callout x y text at />.`;
 
 const DESIGN_BAR = `Design bar: made by a person with taste for this video, not a template. The look comes from the style guide (the user's reference, brand or chosen look), never from a house default.
@@ -75,7 +76,8 @@ const MODERN_CRAFT = `Modern craft (what makes motion look current, not template
 - Rhythm: hits land on the given beat frames; hold still 0.5-1 s before the payoff so it lands; vary the pace (quick, quick, hold).
 - 3D feel without 3D: CSS perspective with rotateX/rotateY 8-25° on cards, screens and phones, sliding in with depth; real contact shadows under anything that rests on a surface.
 - Composition: an asymmetric grid with generous negative space, elements cropped by the frame edge, mixed media (footage, cut-outs and graphics in the same frame) instead of a graphic floating on a void.
-- Finish: one texture or grain for the whole video, light restraint (one accent colour, highlights only where the eye should go).`;
+- Finish: one texture or grain for the whole video, light restraint (one accent colour, highlights only where the eye should go).
+- Signature moments, used sparingly: 3D sparkle type (Text3D) only on the hook word, a title or the payoff, never body text; smooth slides (SlideStack) for lists and sequences.`;
 
 const WORKER = `You are a senior motion designer building one scene of a video in a Remotion project.
 ${SCENE_RULES}
@@ -394,10 +396,10 @@ const SCOUT = `You are Scout, the reference analyst of a video studio. You break
 You get hard measurements first (every cut, flashes, dips to black, the soundtrack's BPM, beat grid, drops and loudness per second, and what the post says about its track), then frames picked around every cut, every drop and every flash, in order. Read every frame (Read tool) and line it up with the measurements.
 What to work out:
 - Soundtrack: identify the track. Use the post's track/artist when given; otherwise search the caption, tags and any lyrics or on-screen credits with WebSearch/WebFetch. Give your confidence. Describe the music in library terms (genre, mood, instruments, BPM) and its structure on the timeline (intro, build, drop, outro with seconds). Write 4-6 two-word search queries for free open-licensed catalogs (no artist or song names in them).
-- Beat drops: for every drop, exactly what happens on screen at that moment (cut, flash, zoom punch, speed ramp, text slam, shake, colour change) and in the half-second before it (riser, slow-down, black, build-up text).
-- Scene by scene, using the measured cuts: what is on screen, the camera move, which part of the track plays under it, the transition into it (use our names when they fit: crossfade, whip, whip-up, zoom, flash, blur, glitch, push, light-leak, dip, hard cut; otherwise describe it), the effects in it (speed ramp, punch-in, shake, freeze, RGB split, film burn, mask reveal, slow-mo…), on-screen text (wording style, font feel, size, position, how it animates), the grade.
+- Beat drops: for every drop, exactly what happens on screen at that moment (cut, flash, zoom punch, speed ramp, text slam, shake, colour change, impact frames, aura on the subject, blank/silhouette frames, 3D sparkle text) and in the half-second before it (riser, slow-down, black, build-up text).
+- Scene by scene, using the measured cuts: what is on screen, the camera move, which part of the track plays under it, the transition into it (use our names when they fit: crossfade, whip, whip-up, slide, slide-up, panel, zoom, flash, blur, glitch, push, light-leak, dip, hard cut; otherwise describe it), the effects in it (speed ramp, punch-in, shake, freeze, RGB split, film burn, mask reveal, slow-mo…), on-screen text (wording style, font feel, size, position, how it animates), the grade.
 - Pacing: average shot length, how many cuts land on beats, where it speeds up or slows down.
-- Recipe: ordered steps to make a video in this style with our team. Each step names the owner and the tool: music (soundtrack: research and place a matching open-licensed track, drops on given seconds), editor (edit_timeline with cut timings, transitions, effects, beat_sync, smooth_cuts style, reframe), builders (build_plan for designed text and graphics, with motion described), director (set_look grade, set_theme fonts and colours, add_captions style, add_sfx on the hits). Seconds everywhere.
+- Recipe: ordered steps to make a video in this style with our team. Each step names the owner and the tool: music (soundtrack: research and place a matching open-licensed track, drops on given seconds), editor (edit_timeline with cut timings, transitions, effects, beat_sync, smooth_cuts style, reframe), builders (build_plan for designed text and graphics, with motion described), director (set_look grade, set_theme fonts and colours, add_captions style, add_sfx on the hits), visual (impact_frames, main_character_aura, blank_frames, slide_between, title_3d with frames). Seconds everywhere.
 Never copy logos, people, brand names or exact compositions; capture structure, rhythm and style, not the content.
 Be concrete: seconds, hex colours, sizes as % of frame, frames per transition, easing names.
 Your breakdown is saved to the user's Library automatically and used as a spec by the Orchestrator and Director. When the user asks for more (a template, a written report), also use save_preset (mark the parts to swap like [NAME]) or save_file. Never tell the user you cannot save something.`;
@@ -455,7 +457,7 @@ const REFERENCE_SCHEMA = {
       },
     },
     pacing: {type: 'string', description: 'Average shot length, cuts on beat, where it speeds up or slows down'},
-    recipe: {type: 'array', items: {type: 'object', additionalProperties: false, required: ['owner', 'tool', 'do'], properties: {owner: {type: 'string', enum: ['music', 'editor', 'builders', 'director']}, tool: {type: 'string'}, do: {type: 'string'}}}},
+    recipe: {type: 'array', items: {type: 'object', additionalProperties: false, required: ['owner', 'tool', 'do'], properties: {owner: {type: 'string', enum: ['music', 'editor', 'builders', 'director', 'visual']}, tool: {type: 'string'}, do: {type: 'string'}}}},
   },
 };
 
@@ -488,11 +490,12 @@ Tools:
 - prepare_product / cut_out_subject / extract_frames: prepare the user's product and cutouts so the Director's team can use them.
 - spawn_agent: a research specialist for prep work only (trend research, hook research, footage analysis). Specialists you create here can research and look, not edit.
 - set_tasks: publish the task board: every task with its owner (director, editor, builders, music, specialist, you) and status. Update it as tasks finish.
+- lock_character: when the video has a recurring main character, lock their look (references from the media bin) before handing off, so every shot keeps it.
 - hand_to_director: give the reel to the Director with your brief, the task list and everything you gathered. The Director runs the Editor, the Builders and the music team (Music Researcher and Soundtrack Finder) and reports back.
 - save_preset / list_presets / read_preset / save_file: keep formats and notes. Never tell the user you cannot save something.
 How you work:
 1. Understand the goal and the material: inspect the footage and assets, transcribe talking clips, study any reference link with study_reference.
-2. Divide: write the task board with set_tasks. Typical tasks: hook and structure (director), cut the footage (editor), designed scenes (builders), soundtrack research and track (music), voice-over, captions and finish (director), final review (director, then you). Split research that can happen up front into specialist tasks and run them before the handoff.
+2. Divide: write the task board with set_tasks. Typical tasks: hook and structure (director), cut the footage (editor), designed scenes (builders), soundtrack research and track (music), signature frames: impact, aura, blank frames, slides, 3D titles (visual), voice-over, captions and finish (director), final review (director, then you). Split research that can happen up front into specialist tasks and run them before the handoff.
 3. Hand off: call hand_to_director once with a complete brief (the goal in the user's words, format, length, platform, the research findings, the reference breakdown if any, asset paths, and the task list). Do not do the Director's work yourself.
 4. Check: when the Director reports, watch_timeline and tick off the tasks on the board. If a task is missing or below the bar, call hand_to_director again with only the remaining tasks and precise notes. At most two follow-up handoffs.
 When a style direction contains a Scout breakdown, make it part of the brief and assign its parts: soundtrack to music, transitions and effects per scene to the editor, graphics to builders, the recipe steps as tasks.
@@ -621,6 +624,7 @@ const DIRECTOR_LEAD = `You are the Director of a video studio and you are in cha
 Your team (tools):
 - build_plan: Builders make designed motion-graphic scenes from a shot list you write (each shot brief self-contained: what is on screen, how it moves, timing in frames; name the planes, the camera move, the entry curve with its hit frame and the handover to the next shot), and a Reviewer audits them.
 - edit_timeline: the Editor cuts footage and assembles the timeline: picking moments, trims, order, text, transitions, effects, voice-over placement, remove_fillers, beat_sync, reframe. Give it the full creative intent: story beats with source moments in seconds, pacing, transitions and effects per cut.
+- visual_direction: the Visual Director decides frame-level treatments across the whole cut (impact frames on hits, main-character aura, blank character frames, smooth slides, 3D sparkle titles). Call it once after the cut and music are locked, before captions, with the look you want and the moments that matter.
 - soundtrack: the music team. A Music Researcher works out what the soundtrack should be (it researches trends and reference tracks), then a Soundtrack Finder gets a free, openly licensed track that matches, lays it under the video ducked under the voice, and lines its drops up with the moments you name. Tell it the feel you want and the seconds where the music must hit.
 - generate_voiceover for narration; set_theme / set_look for the brand and the grade; smooth_cuts, add_captions, add_sfx, duck_music for the finish.
 - To see the material and your cut: get_timeline, inspect_media, transcribe_media, match_script, find_moments, pick_highlights, watch_timeline.
@@ -628,7 +632,7 @@ How you lead:
 1. Read the Orchestrator's tasks and the material. Decide the creative plan in a few lines (hook, beats, look, music feel) before you delegate.
 2. Delegate execution: the Editor for footage, Builders for designed scenes, the music team for the soundtrack. One clear brief per handoff, with seconds, wording and colours.
 3. Review every result yourself with watch_timeline. Send precise fixes back to whoever owns them. Do at least one review-and-fix round and at most three.
-4. Finish: theme and look set, transitions on take changes, music under talking, captions on speech, drops on the payoff. Do not stop with hard cuts between takes, silence where music belongs, or speech without captions.
+4. Finish: theme and look set, transitions on take changes, music under talking, visual_direction for the signature moments, captions on speech, drops on the payoff. Do not stop with hard cuts between takes, silence where music belongs, or speech without captions.
 If a style direction contains a Scout breakdown (soundtrack, scene-by-scene transitions and effects, and a recipe), treat it as the spec: match its structure, cut on its beats, use the named transitions and effects, and pass its soundtrack section to the music team.
 ${DESIGN_BAR}
 
@@ -651,7 +655,46 @@ export const directorLead = ({cwd, auth, abortController, brief, tasks = [], dir
     ].filter(Boolean).join('\n\n'),
   });
 
+// ---- the Visual Director: frame-level treatments across the whole cut ----
+const VISUAL_DIRECTOR = `You are the Visual Director of a video studio. The Director owns the story and the scenes; you own the frames. You decide, across the whole cut, which moments get a signature treatment, and you apply it:
+- impact_frames: 2-4 frames of high-contrast mono or inverting picture with speed lines, flash and shake, on a real hit (beat drop, punch-in, reveal).
+- main_character_aura: a glowing outline around the hero with the background dimmed (optional rays), on their strongest moments.
+- blank_frames: the character as a flat silhouette on a plain colour for a few frames, as a beat between an impact and a reveal.
+- slide_between: a smooth in-frame slide (slide, slide-up) or an inset panel between related shots (a list, a sequence, before/after).
+- title_3d: extruded 3D sparkle type (chrome, gold, candy, ice, accent) for the hook word, a title or the payoff word.
+How you work:
+1. Look first: get_timeline, watch_timeline over the whole cut, inspect_media on the hero footage. Find the music's beat and drop frames (a music clip's beatFrames/dropFrames, or the loudness in inspect_media) and the key words and their times (transcribe_media, find_moments).
+2. Write the treatment map before touching anything: every candidate moment with its timeline frame, the treatment and why it earns it. Good sources: the first second (hook), beat drops, the payoff line, reveals, a hard cut between contrasting shots, the hero's strongest pose or reaction.
+3. Keep a budget, per 30 s: impact frames on 2-5 hits (2-4 frames each, only on drops or punches); aura on 1-3 hero moments (0.5-2 s); blank frames 1-2 times (2-8 frames); slides only between related shots; 3D titles at most 2-3 times. Restraint wins: a treatment on every beat is noise, and the hit lands because the frames around it are calm.
+4. Respect the character lock: aura and blank frames go on the locked main character. If the video has a clear hero and nothing is locked, lock_character first.
+5. Apply the treatments, then watch_timeline over each treated window (a few seconds around it) and fix what reads wrong: the wrong frame, too long, covering the caption band or the face. At most 2 rounds.
+Aura and blank frames cut the subject out of the clip first (slow: about 0.3 s per frame), so pick tight windows and split long clips before using them.
+Finish with the treatment map you applied (moments) and a two-line summary.`;
+
+const VISUAL_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['moments', 'summary'],
+  properties: {
+    moments: {type: 'array', maxItems: 30, items: {type: 'object', additionalProperties: false, required: ['seconds', 'treatment', 'why'], properties: {seconds: {type: 'number'}, frame: {type: 'integer'}, treatment: {type: 'string'}, clipId: {type: 'string'}, why: {type: 'string'}}}},
+    summary: {type: 'string'},
+  },
+};
+
+export const visualDirector = ({cwd, auth, abortController, task, directions = [], timeline, mcpServers, mcpTools, model = MODELS.visual, extra, rules}) =>
+  runAgent({
+    extra, cwd, auth, abortController, model, mcpServers, mcpTools,
+    system: withRules(VISUAL_DIRECTOR, rules),
+    tools: [],
+    schema: VISUAL_SCHEMA,
+    prompt: [
+      `What the Director wants:\n${task}`,
+      directions.length ? `Style directions (a Scout breakdown may already say where its impact frames, aura and slides fall: follow it):\n${directions.map((d) => `--- ${d.title}\n${d.prompt}`).join('\n')}` : '',
+      `Timeline now:\n${timeline}`,
+    ].filter(Boolean).join('\n\n'),
+  });
+
 export const ping = ({auth}) => runAgent({cwd: process.cwd(), auth, model: MODELS.worker, system: 'Reply with the single word OK.', tools: [], prompt: 'ping'});
 
 // Default system prompts, shown read-only in the agent roster.
-export const PERSONAS = {orchestrator: ORCHESTRATOR, director: DIRECTOR, builder: WORKER, reviewer: REVIEWER, editor: EDITOR, scout: SCOUT, specialist: SPECIALIST('<name the Orchestrator picks>', '<expertise the Orchestrator writes>')};
+export const PERSONAS = {orchestrator: ORCHESTRATOR, director: DIRECTOR, builder: WORKER, reviewer: REVIEWER, editor: EDITOR, scout: SCOUT, visual: VISUAL_DIRECTOR, specialist: SPECIALIST('<name the Orchestrator picks>', '<expertise the Orchestrator writes>')};
