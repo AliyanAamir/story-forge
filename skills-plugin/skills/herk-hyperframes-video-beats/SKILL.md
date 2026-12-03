@@ -3,6 +3,19 @@ name: herk-hyperframes-video-beats
 description: Plan, write, time, style, and validate motion-graphic beats for long-form talking-head HyperFrames videos. Use when Codex is asked to add or improve visual beats, glassmorphism lower thirds, crumpled-paper full-screen takeovers, transcript-synced callouts, pacing coverage, YouTube retention graphics, or render-ready overlays in an existing HyperFrames video project.
 ---
 
+**In Storyforge.** A beat is a scene clip on the timeline. Plan beats from the transcript (`transcribe_media`,
+`match_script`), then create each with the app's tools (`create_motion_graphic` / the build plan); builders write
+`scenes/<Name>.html` with `storyforge-scenes`. The coverage map comes from the timeline (`get_timeline`), not from
+`index.html`. The app checks each scene (no `npx hyperframes lint`) and mounts it (no editing `index.html`).
+
+| The skill says | In Storyforge |
+| --- | --- |
+| the master timeline / `index.html` / `window.__timelines["main"]` | written by the app from the timeline; never edit it. A seam is the cut between two clips: put the exit tween at the end of the outgoing scene and the entry tween at the start of the incoming one, or ask the editor for a timeline transition |
+| `compositions/<name>.html` | `scenes/<Name>.html` (`storyforge-scenes`) |
+| `assets/<file>` | `public/media/<file>`; fonts are installed |
+| `window.__timelines["<id>"] = tl` | `sf.done('<Name>', tl)` |
+| `npx hyperframes …` (lint, check, snapshot, render) | the app checks scenes; `preview_scene` shows frames; the user exports |
+
 # HyperFrames Video Beats
 
 Use this skill to turn a talking-head video plus transcript into a paced set of motion graphics that support the narration without covering the speaker unnecessarily.

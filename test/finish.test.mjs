@@ -56,9 +56,9 @@ test('the composer and sound effects make clean, exact-length audio', () => {
 });
 
 test('fonts and icons the agents are told about exist in the kit', () => {
-  const fonts = fs.readFileSync(new URL('../template/src/kit/fonts.ts', import.meta.url), 'utf8');
-  for (const f of FONTS) assert.ok(fonts.includes(`'${f}':`), f);
-  const icons = fs.readFileSync(new URL('../template/src/kit/icons.ts', import.meta.url), 'utf8');
+  const fonts = JSON.parse(fs.readFileSync(new URL('../assets/fonts/manifest.json', import.meta.url), 'utf8'));
+  for (const f of FONTS) assert.ok(fonts[f]?.length, f);
+  const icons = fs.readFileSync(new URL('../template/kit/icons.js', import.meta.url), 'utf8');
   for (const i of ICON_NAMES) assert.ok(new RegExp(`(^|\\s)'?${i}'?: \\[`, 'm').test(icons), i);
 });
 

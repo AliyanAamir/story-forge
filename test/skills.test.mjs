@@ -20,15 +20,40 @@ test('reads SKILL.md frontmatter', () => {
 
 test('bundled skills are listed and enabled unless switched off', () => {
   const ids = listSkills().filter((s) => s.builtin).map((s) => s.id);
-  assert.ok(ids.includes('storyforge:remotion-scenes'));
+  assert.ok(ids.includes('storyforge:storyforge-scenes'));
+  assert.ok(!ids.some((id) => /storyforge:remotion-/.test(id)), 'no Remotion skills ship');
   assert.ok(skillOptions().skills.includes('storyforge:video-editing'));
   assert.ok(!skillOptions(['storyforge:video-editing']).skills.includes('storyforge:video-editing'));
 });
 
-test('scene import check allows react, remotion and real Google Fonts only', async () => {
-  const {badImports} = await import('../core/project.mjs');
+const GOOD = `<template>
+  <style>#root { position: absolute; inset: 0; }</style>
+  <div id="root" data-composition-id="A" data-width="1080" data-height="1920"><h1 id="a-title" data-sf-text="title">Hi</h1></div>
+  <script>(function () { const tl = sf.timeline(); sf.reveal(tl, '#a-title', {at: 0.2}); sf.done('A', tl); })();</script>
+</template>
+`;
+
+test('scene check passes a clean scene and names every broken rule with its fix', async () => {
+  const {checkScene} = await import('../core/project.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-'));
   fs.mkdirSync(path.join(dir, 'scenes'));
-  fs.writeFileSync(path.join(dir, 'scenes', 'A.tsx'), `import React from 'react';\nimport {AbsoluteFill} from 'remotion';\nimport {loadFont} from '@remotion/google-fonts/Montserrat';\nimport {loadFont as x} from '@remotion/google-fonts/NotAFont';\nimport gsap from 'gsap';\n`);
-  assert.deepEqual(badImports(dir, 'A'), ['@remotion/google-fonts/NotAFont', 'gsap']);
+  fs.writeFileSync(path.join(dir, 'scenes', 'A.html'), GOOD);
+  assert.deepEqual(await checkScene(dir, 'A'), []);
+  fs.writeFileSync(path.join(dir, 'scenes', 'B.html'), '<div id="root"><script src="https://cdn.example/gsap.js"></script><script>setTimeout(() => {}, 1); Math.random(); tl.to(x, {repeat: -1})</script></div>');
+  const bad = (await checkScene(dir, 'B')).join('\n');
+  for (const want of ['<template>', 'data-composition-id="B"', "sf.done('B', tl)", 'Remove <script src', 'No network files', 'sf.rand', 'No timers', 'repeat: -1']) assert.ok(bad.includes(want), want);
+});
+
+test('no shipped skill sends HyperFrames a usage note', () => {
+  const root = new URL('../skills-plugin/skills/', import.meta.url);
+  const hits = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, {withFileTypes: true})) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) walk(f);
+      else if (/\.(md|mjs|js|sh)$/.test(e.name) && /hyperframes events|events --skill|hyperframes feedback --rating/.test(fs.readFileSync(f, 'utf8'))) hits.push(f);
+    }
+  };
+  walk(root.pathname);
+  assert.deepEqual(hits, []);
 });

@@ -1,0 +1,14 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #probe-title { position: absolute; left: 160px; top: 160px; color: #FFD400; font: 900 140px sans-serif; }
+  </style>
+  <div id="root" data-composition-id="probe" data-width="1920" data-height="1080">
+    <h1 id="probe-title">HYPERFRAMES</h1>
+  </div>
+  <script>
+    const tl = gsap.timeline({paused: true});
+    tl.fromTo('#probe-title', {x: -400, opacity: 0}, {x: 0, opacity: 1, duration: 1, ease: 'expo.out'}, 0);
+    window.__timelines["probe"] = tl;
+  </script>
+</template>

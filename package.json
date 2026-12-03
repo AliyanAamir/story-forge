@@ -8,7 +8,8 @@
     "build": "vite build",
     "test": "node --test test/*.test.mjs",
     "spike": "node scripts/spike.mjs",
-    "dist": "vite build && electron-builder --mac dmg"
+    "dist": "node scripts/fetch-chrome.mjs && node scripts/fetch-ffprobe.mjs && vite build && electron-builder --mac dmg",
+    "postinstall": "node scripts/fetch-ffprobe.mjs && node scripts/fetch-chrome.mjs"
   },
   "keywords": [],
   "author": "",
@@ -17,23 +18,27 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.322",
     "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.322",
-    "@babel/parser": "^7.24.1",
     "@huggingface/transformers": "^4.3.2",
+    "@hyperframes/core": "0.10.7",
+    "@hyperframes/engine": "0.10.7",
+    "@hyperframes/player": "0.10.7",
+    "@hyperframes/producer": "0.10.7",
+    "@hyperframes/sdk": "0.10.7",
+    "@hyperframes/shader-transitions": "0.10.7",
+    "@hyperframes/studio-server": "0.10.7",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@remotion/bundler": "^4.0.543",
-    "@remotion/fonts": "^4.0.543",
-    "@remotion/google-fonts": "4.0.543",
-    "@remotion/player": "^4.0.543",
-    "@remotion/renderer": "^4.0.543",
     "@vitejs/plugin-react": "^6.3.0",
+    "acorn": "^8.19.0",
+    "acorn-walk": "^8.3.5",
     "ffmpeg-static": "^5.2.0",
+    "gsap": "^3.15.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "remotion": "^4.0.543",
     "vite": "^8.3.8",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@puppeteer/browsers": "^3.3.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "electron": "^45.3.0",
@@ -55,11 +60,15 @@
       "skills-plugin/**",
       "presets/**",
       "assets/**",
+      "vendor/**",
       "package.json",
       "!**/.cache/**",
       "!node_modules/onnxruntime-node/bin/napi-v6/linux/**",
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/**",
-      "!node_modules/onnxruntime-node/bin/napi-v6/darwin/x64/**"
+      "!node_modules/onnxruntime-node/bin/napi-v6/darwin/x64/**",
+      "!node_modules/puppeteer/.local-*/**",
+      "!node_modules/gsap/src/**",
+      "!node_modules/gsap/types/**"
     ],
     "mac": {
       "target": [
@@ -76,6 +85,7 @@
     },
     "dmg": {
       "title": "Storyforge"
-    }
+    },
+    "afterPack": "build/after-pack.cjs"
   }
 }

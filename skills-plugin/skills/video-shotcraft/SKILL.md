@@ -3,6 +3,12 @@ name: video-shotcraft
 description: Create cinematic product videos from frontend projects or webpages with Remotion, real page captures, shot cards, the Ink Press template, beat sync and sound design. Use for full product promos, reproducing Ink Press, single shot-card effects, or finding, adding, replacing and aligning sound effects in an existing product video or shot, including candidate-only SFX searches. 用真实页面、镜头卡与 Ink Press 模板制作产品宣传片；用户要求用 video-shotcraft 做视频、复刻模板、制作单镜头，或给已完成的产品片/镜头找音效候选、加音效、换音效、对齐声音时使用。
 ---
 
+**In Storyforge.** This skill was written for its own Remotion project. Storyforge renders with HyperFrames and has
+no Remotion: do not create the project, install its runtime or run its scripts and `npx remotion` commands. Use it
+for the craft (story, script, shot design, pacing, effect recipes, sound), build each shot as a Storyforge scene
+(`scenes/<Name>.html`, see `storyforge-scenes`) and translate any React/Remotion code with
+`storyforge-scenes/references/remotion-mapping.md`. Voice-over, captions, music and sound go through the app's tools.
+
 # video-shotcraft：电影感产品视频制作
 
 一个自包含的制作能力库：124 张镜头配方卡（附 demo 实现源码与动态样片

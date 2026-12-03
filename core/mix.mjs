@@ -149,4 +149,4 @@ export function smoothCuts(p, {style = 'energetic', frames, track} = {}) {
 }
 
 // which sound effect suits each kind of cut
-export const CUT_SFX = {whip: 'whoosh', 'whip-up': 'whoosh', zoom: 'swish', flash: 'impact', glitch: 'glitch', blur: 'swish', push: 'whoosh', crossfade: null, 'light-leak': 'sparkle', dip: null, punch: null};
+export const CUT_SFX = {whip: 'whoosh', 'whip-up': 'whoosh', zoom: 'swish', flash: 'impact', glitch: 'glitch', blur: 'swish', push: 'whoosh', crossfade: null, 'light-leak': 'sparkle', dip: null, punch: null, 'zoom-through': 'whoosh', glide: 'swish', 'glide-up': 'swish', melt: null};

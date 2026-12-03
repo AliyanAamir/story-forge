@@ -6,11 +6,18 @@ export type Clip = {
   speed?: number; transition?: 'fade' | 'slide' | 'zoom' | 'wipe'; fit?: 'contain' | 'cover';
   transitionIn?: {type: string; frames: number} | null; motion?: string; motionAmount?: number; role?: 'music' | 'sfx'; duck?: number; volumeKeys?: [number, number][];
   words?: {text: string; start: number; end: number}[]; captionStyle?: string; highlight?: string[]; captionY?: number;
-  captionColor?: string; captionAccent?: string; captionBg?: string; captionStroke?: boolean; captionScale?: number; font?: string; captionFont?: string; alpha?: boolean; matteOf?: string;
+  captionColor?: string; captionAccent?: string; captionBg?: string; captionStroke?: boolean; captionGlow?: number; captionFocus?: boolean; glow?: number; focus?: boolean; captionScale?: number; font?: string; captionFont?: string; alpha?: boolean; matteOf?: string;
+  keys?: ClipKey[]; origin?: [number, number]; ramp?: [number, number][];
+  grade?: Grade | null; backdrop?: Backdrop | null;
 };
+// one keyframe: frames from the clip start, the properties it sets, and how the clip arrives at it
+export type ClipKey = {at: number; x?: number; y?: number; scale?: number; rotate?: number; opacity?: number; blur?: number; ease?: string};
 export type Track = {id: string; kind: 'video' | 'audio'; name: string; muted?: boolean; hidden?: boolean; locked?: boolean};
 export type Media = {src: string; type: 'video' | 'audio' | 'image'; duration: number; width?: number; height?: number; hasAudio?: boolean; thumb?: string | null};
-export type Project = {title: string; fps: number; width: number; height: number; style: string; tracks: Track[]; clips: Clip[]; media: Media[]};
+export type Grade = {grade?: string; exposure?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; fade?: number; shadows?: string; highlights?: string; split?: number};
+export type Look = Grade & {grain?: number; vignette?: number; subject?: 'same' | 'natural'};
+export type Backdrop = {color: string; style?: string; line?: string; shadow?: number; at?: number; frames?: number};
+export type Project = {title: string; fps: number; width: number; height: number; style: string; tracks: Track[]; clips: Clip[]; media: Media[]; look?: Look};
 export type Snapshot = {project: Project; canUndo: boolean; canRedo: boolean};
 export type AgentEvent = {type: 'text' | 'tool' | 'done' | 'error' | 'ask' | 'user' | 'answer' | 'restart'; text?: string; tool?: string; file?: string; cost?: number; ms?: number; at: number};
 export type Agent = {id: string; role: Role; name: string; model: string; color: string; status: 'running' | 'done' | 'error'; log: AgentEvent[]; focus: string | null; startedAt: number; retryable?: boolean; continuable?: boolean; job?: {kind: string; args: Record<string, any>}; parent?: string; parentName?: string; purpose?: string; capabilities?: string[]; question?: {id: string; text: string; options: string[]} | null; queued?: string};
@@ -44,7 +51,8 @@ export type Role = 'orchestrator' | 'director' | 'builder' | 'reviewer' | 'edito
 export type CustomAgent = {name: string; instructions: string; model: string; capabilities?: string[]};
 // what each ability unlocks for a saved @agent (no list = everything)
 export const AGENT_CAPS: Record<string, string> = {timeline: 'Cut, trim, add clips, captions, music, transitions', vision: 'Watch footage and the cut, transcribe, find moments', audio: 'Voice-over, sound levels, music ducking', motion: 'Have Builders make animated scenes', product: 'Cut people and products out of images', research: 'Search and read the web for trends'};
-export type Settings = {concurrency: number; models: Record<Role, string>; available: string[]; customAgents: CustomAgent[]; disabledSkills: string[]; rules: Partial<Record<Role, string>>; slopAuto?: boolean};
+export type ModelPick = {model: string; why: string};
+export type Settings = {concurrency: number; models: Record<Role, string>; available: string[]; recommended?: Partial<Record<Role, ModelPick>>; tasks?: Record<string, ModelPick>; fablePlan?: boolean; customAgents: CustomAgent[]; disabledSkills: string[]; rules: Partial<Record<Role, string>>; slopAuto?: boolean};
 export type Skill = {id: string; name: string; description: string; builtin: boolean; source: string | null; enabled: boolean; roles?: string[]};
 export const ROLE_NAME: Record<Role, string> = {orchestrator: 'Orchestrator', director: 'Director', builder: 'Builders', reviewer: 'Reviewer', editor: 'Editor', scout: 'Scout', specialist: 'Specialists', music: 'Music Researcher', soundtrack: 'Soundtrack Finder', visual: 'Visual Director', slop: 'Slop Killer'};
 

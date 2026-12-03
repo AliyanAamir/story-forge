@@ -38,19 +38,19 @@ export function copySlop(text) {
 export function lintScene(src, {width = 1080} = {}) {
   const f = [];
   const has = (re) => re.test(src);
-  if (has(/backdrop-?filter|backdropFilter|<GlassCard/)) f.push({rule: 'S-11', detail: 'frosted glass / backdrop blur'});
-  if (has(/preset=["'](mesh|aurora)["']|aurora|mesh-gradient|blob/i)) f.push({rule: 'S-12', detail: 'mesh / aurora / blob gradient background'});
+  if (has(/backdrop-?filter|backdropFilter|<GlassCard|\bsf-glass\b/)) f.push({rule: 'S-11', detail: 'frosted glass / backdrop blur'});
+  if (has(/preset=["'](mesh|aurora)["']|aurora|mesh-gradient|sf-bg-mesh|blob/i)) f.push({rule: 'S-12', detail: 'mesh / aurora / blob gradient background'});
   if (has(/<Particles|<LightSweep|<Glow\b/)) f.push({rule: 'S-13', detail: 'particles / light sweep / glow'});
   if (has(/(#(7c3aed|8b5cf6|a855f7|9333ea|6366f1|7f5af0)|purple|violet)[^;\n]{0,120}(#(06b6d4|22d3ee|14b8a6|2dd4bf|00e5ff)|cyan|teal)/i)) f.push({rule: 'S-10', detail: 'purple-to-teal gradient'});
-  if (has(/fontFamily:\s*['"`][^'"`]*\bInter\b|font\(['"]Inter/)) f.push({rule: 'S-20', detail: 'Inter / default font'});
-  if (has(/Math\.random|@keyframes|animation\s*:|transition\s*:\s*['"`]/)) f.push({rule: 'S-02', detail: 'non-deterministic or CSS animation (renders differently every time)'});
-  const sizes = [...src.matchAll(/fontSize\s*[:=]\s*\{?\s*(\d{1,3})\b/g)].map((m) => Number(m[1]));
+  if (has(/fontFamily:\s*['"`][^'"`]*\bInter\b|font\(['"]Inter|font-family:\s*['"]?Inter\b/)) f.push({rule: 'S-20', detail: 'Inter / default font'});
+  if (has(/Math\.random|@keyframes|(?<![\w-])animation\s*:|transition\s*:\s*['"`]|(?<![\w-])transition\s*:\s*[a-z]/)) f.push({rule: 'S-02', detail: 'non-deterministic or CSS animation (renders differently every time)'});
+  const sizes = [...src.matchAll(/(?:fontSize\s*[:=]\s*\{?|font-size\s*:)\s*(\d{1,3})(?:px)?\b/g)].map((m) => Number(m[1]));
   const tiny = sizes.filter((s) => s < Math.round(32 * (width / 1080)));
   if (tiny.length) f.push({rule: 'S-21', detail: `small text (${[...new Set(tiny)].join(', ')}px): fine for a corner label, not for anything the viewer must read`});
-  const interps = (src.match(/interpolate\(/g) ?? []).length;
-  const eased = (src.match(/easing|Easing\.|spring\(|useSpring|tween\(|useTween|ease\.|<Reveal|<KineticText/g) ?? []).length;
+  const interps = (src.match(/interpolate\(|\.(?:to|fromTo)\(/g) ?? []).length;
+  const eased = (src.match(/easing|Easing\.|spring\(|useSpring|tween\(|useTween|ease\.|<Reveal|<KineticText|ease\s*:\s*['"](?!none|linear)|sf\.(reveal|kinetic|scribble|text3d|highlight|bars|counter)/g) ?? []).length;
   if (interps >= 2 && !eased) f.push({rule: 'S-31', detail: 'only linear motion (no easing or springs anywhere)'});
-  const shadows = (src.match(/boxShadow|drop-shadow|textShadow/g) ?? []).length;
+  const shadows = (src.match(/boxShadow|drop-shadow|textShadow|box-shadow|text-shadow/g) ?? []).length;
   if (shadows >= 5) f.push({rule: 'S-14', detail: `${shadows} shadows (soft shadow on everything)`});
   const tracked = (src.match(/textTransform:\s*['"]uppercase['"][^}]{0,200}letterSpacing:\s*['"]?(0?\.[2-9]|[1-9])\d*(em)?|letterSpacing:\s*['"]?(0?\.[2-9]|[1-9])\d*(em)?[^}]{0,200}textTransform:\s*['"]uppercase/g) ?? []).length;
   if (tracked >= 2) f.push({rule: 'S-16', detail: `${tracked} tracked ALL-CAPS labels (template eyebrows)`});
@@ -85,6 +85,17 @@ export function lintTimeline(p) {
   const count = (t) => fx.filter((x) => x.type === t).length;
   if (per30(count('impact'), secs) > 5) f.push({rule: 'S-34', detail: `${count('impact')} impact frames: on every beat, so none land`});
   if (count('aura') > 3) f.push({rule: 'S-34', detail: `${count('aura')} aura moments: keep it for the hero's 1-3 best`});
+  // S-35: a showy effect is a one-off. Seen twice it is a template, so each kind appears once per video
+  // (a cut-out twin carries its clip's effect, so it is not counted again; a clean punch may land up to three times)
+  const once = (label, n, max = 1) => { if (n > max) f.push({rule: 'S-35', detail: `${label} used ${n} times: use it once and give the other moments a different treatment`}); };
+  for (const t of new Set(types)) once(`the ${t.replace('shader:', '')} transition`, types.filter((x) => x === t).length);
+  const own = p.clips.filter((c) => !c.matteOf).flatMap((c) => c.fx ?? []);
+  for (const st of ['mono', 'invert', 'tint']) once(`${st} impact frames`, own.filter((x) => x.type === 'impact' && (x.style ?? 'mono') === st).length);
+  once('the punch hit', own.filter((x) => x.type === 'impact' && x.style === 'punch').length, 3);
+  for (const t of ['streak', 'glow']) once(`the light ${t}`, own.filter((x) => x.type === t).length);
+  for (const t of ['aura', 'blank']) once(`${t} frames`, fx.filter((x) => x.type === t).length);
+  const sceneUse = p.clips.filter((c) => c.type === 'scene').map((c) => c.scene);
+  for (const n of new Set(sceneUse)) once(`the scene ${n}`, sceneUse.filter((x) => x === n).length);
   const titles = p.clips.filter((c) => c.textFx);
   if (titles.length > 3) f.push({rule: 'S-34', detail: `${titles.length} 3D sparkle titles: only the hook and the payoff`});
   if ((p.look?.grain ?? 0) > 0.5 || (p.look?.vignette ?? 0) > 0.6) f.push({rule: 'S-34', detail: 'heavy grain or vignette'});
@@ -99,7 +110,7 @@ export function lintProject(dir, p) {
   const out = [];
   const scenes = [...new Set(p.clips.filter((c) => c.type === 'scene').map((c) => c.scene))];
   for (const s of scenes) {
-    const file = path.join(dir, 'scenes', `${s}.tsx`);
+    const file = path.join(dir, 'scenes', `${s}.html`);
     if (!fs.existsSync(file)) continue;
     const clip = p.clips.find((c) => c.type === 'scene' && c.scene === s);
     for (const x of lintScene(fs.readFileSync(file, 'utf8'), {width: p.width})) out.push({where: `scene ${s} (clip ${clip.id})`, clip: clip.id, ...x});

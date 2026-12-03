@@ -3,6 +3,19 @@ name: openmontage-remotion-to-hyperframes
 description: 'Port an existing Remotion (React) composition to HyperFrames HTML. Use ONLY when the user explicitly asks to port/convert/migrate/translate a Remotion source. Do NOT use: (a) authoring a new HyperFrames composition; (b) Remotion mentioned in passing; (c) Remotion code shared as reference only; (d) "same video as my Remotion one" without explicit migrate request — treat as fresh build. Doubt → `/general-video`. One-way, Remotion-only: no reverse export (HyperFrames→Remotion or any framework), no non-Remotion source (After Effects, Framer Motion, plain React/CSS) → out of scope, re-create via `/general-video`. Flags unsupported patterns (useState, useEffect, async calculateMetadata, third-party React libs, `@remotion/lambda`) and recommends runtime interop over lossy translation. Unsure whether to port vs. build fresh, or only a passing Remotion mention? → /hyperframes.'
 ---
 
+**In Storyforge.** This converts a Remotion scene (`scenes/<Name>.tsx`, kept in `legacy/scenes/` after conversion)
+into a Storyforge scene: write `scenes/<Name>.html` with the Storyforge kit (`storyforge-scenes`; its
+`references/remotion-mapping.md` maps every old kit component). Ignore this skill's CLI, lint, render-diff and
+corpus steps: the app checks the new scene and renders its frames for you.
+
+| The skill says | In Storyforge |
+| --- | --- |
+| the master timeline / `index.html` / `window.__timelines["main"]` | written by the app from the timeline; never edit it. A seam is the cut between two clips: put the exit tween at the end of the outgoing scene and the entry tween at the start of the incoming one, or ask the editor for a timeline transition |
+| `compositions/<name>.html` | `scenes/<Name>.html` (`storyforge-scenes`) |
+| `assets/<file>` | `public/media/<file>`; fonts are installed |
+| `window.__timelines["<id>"] = tl` | `sf.done('<Name>', tl)` |
+| `npx hyperframes …` (lint, check, snapshot, render) | the app checks scenes; `preview_scene` shows frames; the user exports |
+
 # Remotion to HyperFrames
 
 > **Confirm the route before you build.** Use this **only** to port an existing **Remotion** (React) composition's source into HyperFrames. Authoring a **new** composition (even one inspired by a Remotion video) → the creation workflows / `/general-video`. **Out of scope** (one-way, Remotion-only): no reverse export (HyperFrames → Remotion or any framework), and a **non-Remotion** source (After Effects, Framer Motion, plain React / CSS) has no Remotion source to translate → re-create via `/general-video`. Unsure, or only a passing Remotion mention? **Read `/hyperframes` first.**

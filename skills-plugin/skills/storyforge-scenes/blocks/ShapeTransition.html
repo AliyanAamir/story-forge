@@ -1,0 +1,26 @@
+<template>
+  <!-- A transition you design: place this scene across a cut (centred on it, 24-36 frames). "out" is the shot before
+       the cut, still running; "in" is the shot after it, already running. Here the next shot opens through a soft-edged
+       circle while the old shot drifts forward, and a thin accent ring rides the edge. Everything shares one ease so
+       nothing snaps. Change the mask, the shape or the moves to make any other transition. -->
+  <style>
+    #root { position: absolute; inset: 0; background: #000; }
+    #shapetransition-b { --r: 0; -webkit-mask-image: radial-gradient(circle at 50% 42%, #000 calc(var(--r) * 1% - 7%), transparent calc(var(--r) * 1%)); mask-image: radial-gradient(circle at 50% 42%, #000 calc(var(--r) * 1% - 7%), transparent calc(var(--r) * 1%)); }
+    #shapetransition-ring { position: absolute; left: 50%; top: 42%; width: 200px; height: 200px; margin: -100px; border-radius: 50%; border: 5px solid var(--sf-accent); box-sizing: border-box; }
+  </style>
+  <div id="root" data-composition-id="ShapeTransition" data-width="1080" data-height="1920">
+    <div id="shapetransition-a" data-sf-footage="out"></div>
+    <div id="shapetransition-b" data-sf-footage="in"></div>
+    <div id="shapetransition-ring"></div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      tl.fromTo('#shapetransition-a', {scale: 1, filter: 'blur(0px)'}, {scale: 1.14, filter: 'blur(8px)', duration: 1, ease: 'carry'}, 0);
+      tl.fromTo('#shapetransition-b', {'--r': 0, scale: 1.12}, {'--r': 135, scale: 1, duration: 0.9, ease: 'carry', immediateRender: true}, 0.1);
+      tl.fromTo('#shapetransition-ring', {scale: 0, opacity: 0.9}, {scale: 13, opacity: 0, duration: 0.9, ease: 'carry', immediateRender: true}, 0.1);
+      tl.set({}, {}, 1);
+      sf.done('ShapeTransition', tl);
+    })();
+  </script>
+</template>

@@ -11,6 +11,8 @@ type Props = {
   agents: Agent[]; project: Project; selection: Clip[]; directions: Direction[]; setDirections: (d: Direction[]) => void; getFrame: () => number;
   run: <T>(p: Promise<T>) => Promise<T | undefined>; toast: (t: string, k?: 'error' | 'info') => void; onFinished: () => void;
   focus: number; onCollapse: () => void; view: 'sidebar' | 'full'; onView: (v: 'sidebar' | 'full') => void; autoBrief?: {text: string; n: number} | null; previewUrl: string;
+  // docking: drag the header to the other side, or swap with the button
+  onDragHeader?: (e: React.PointerEvent) => void; onSwap?: () => void; side?: 'left' | 'right';
 };
 
 const ROLE_LABEL: Record<Agent['role'], string> = {orchestrator: 'Divides the work', director: 'In charge of the reel', builder: 'Builds a scene', reviewer: 'Audits the result', editor: 'Edits the timeline', scout: 'Breaks down a reference', specialist: 'Specialist', music: 'Researches the soundtrack', soundtrack: 'Finds and lays in the track', visual: 'Picks the signature frames', slop: 'Kills AI slop'};
@@ -21,16 +23,20 @@ const BUILTIN = [
   {name: 'director', role: 'director' as Role, desc: 'Plans a new video from your brief'},
   {name: 'visual', role: 'visual' as Role, desc: 'Picks and applies the signature frames: impact, aura, blank frames, slides, 3D titles'},
   {name: 'editor', role: 'editor' as Role, desc: 'Cuts, trims and layers the timeline'},
+  {name: 'library', role: 'specialist' as Role, desc: 'Searches your whole library (styles, presets, prompts, skills, past scenes) for direction; say use or build to apply it'},
   {name: 'slop', role: 'slop' as Role, desc: 'Checks the video for AI slop and fixes it now'},
   {name: 'scout', role: 'scout' as Role, desc: 'Turns a reel or video into a style direction'},
 ];
 type Mention = {name: string; desc: string; model: string; custom: boolean};
 type Pickable = {kind: 'style'; item: LibraryItem} | {kind: 'link'; url: string; platform: string} | {kind: 'asset'; src: string; type: string};
 
-export const AgentPanel = memo(function AgentPanel({agents, project, selection, directions, setDirections, getFrame, run, toast, onFinished, focus, onCollapse, view, onView, autoBrief, previewUrl}: Props) {
+export const AgentPanel = memo(function AgentPanel({agents, project, selection, directions, setDirections, getFrame, run, toast, onFinished, focus, onCollapse, view, onView, autoBrief, previewUrl, onDragHeader, onSwap, side = 'right'}: Props) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [mode, setMode] = useState<'orchestrate' | 'generate' | 'edit'>('generate');
   const [text, setText] = useState('');
+  // reference images on this prompt: the agents see them, the video doesn't use them (unless "Use in video")
+  const [refs, setRefs] = useState<{src: string; name: string; thumb: string}[]>([]);
+  const [refDrop, setRefDrop] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null);
   // every run the panel started and is still waiting on; the backend queue runs them in order
   const [inflight, setInflight] = useState<{id: number; label: string}[]>([]);
@@ -171,6 +177,43 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
     requestAnimationFrame(() => input.current?.focus());
   };
 
+  const addRefs = async (opts: {paths?: string[]; data?: {name: string; type: string; base64: string}[]; pick?: boolean}) => {
+    const room = 8 - refs.length;
+    if (room <= 0) return toast('Up to 8 reference images per prompt', 'info');
+    const r = await run(call<{src: string; name: string; thumb: string}[]>('attach:add', {...opts, paths: opts.paths?.slice(0, room), data: opts.data?.slice(0, room)}));
+    if (r?.length) setRefs((x) => [...x, ...r].slice(0, 8));
+    requestAnimationFrame(() => input.current?.focus());
+  };
+  const fileData = (f: File) => new Promise<{name: string; type: string; base64: string}>((ok, bad) => {
+    const rd = new FileReader();
+    rd.onload = () => ok({name: f.name || 'Pasted image', type: f.type, base64: String(rd.result).split(',')[1] ?? ''});
+    rd.onerror = () => bad(rd.error);
+    rd.readAsDataURL(f);
+  });
+  const onPaste = async (e: React.ClipboardEvent) => {
+    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
+    if (!files.length) return;
+    e.preventDefault();
+    addRefs({data: await Promise.all(files.map(fileData))});
+  };
+  const onRefDrop = async (e: React.DragEvent) => {
+    const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic|heif|avif|tiff?|bmp)$/i.test(f.name));
+    setRefDrop(false);
+    if (!files.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const paths = files.map((f) => window.studio.pathForFile(f)).filter(Boolean);
+    if (paths.length === files.length) addRefs({paths});
+    else addRefs({data: await Promise.all(files.map(fileData))});
+  };
+  const useRef_ = async (src: string) => {
+    const m = await run(call<string>('attach:use', src));
+    if (!m) return;
+    setRefs((x) => x.filter((r) => r.src !== src));
+    setText((t) => `${t.trimEnd()}${t.trim() ? ' ' : ''}@${assetName(m)} `);
+    toast('Added to the media bin and tagged in the prompt', 'info');
+  };
+
   // Scout: study a link or a picked file, save the direction to the Library and attach it to this prompt
   const inspire = async (opts: {url?: string; pick?: boolean; src?: string}, note?: string) => {
     const ref = await track('Scout is studying the reference…', run(call<LibraryItem | null>('agent:inspire', {...opts, note})));
@@ -236,10 +279,16 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
     remember(raw);
     setGhost('');
     const who = override === undefined ? target : undefined;
+    const sent = override === undefined ? refs.map((r) => r.src) : [];
+    const assetsOut = [...taggedAssets, ...sent];
+    if (sent.length && ['scout', 'slop', 'library', 'visual'].includes(who?.name ?? '')) toast(`@${who!.name} works from the cut itself; the reference images were not sent`, 'info');
+    if (override === undefined) setRefs([]);
     const brief = who ? raw.replace(new RegExp(`(^|\\s)@${who.name}(?=\\s|$)`, 'i'), ' ').trim() : raw;
+    // the box empties as soon as you send, whatever runs it
+    if (override === undefined) setText('');
     if (who?.name === 'orchestrator' || (override === undefined && !who && mode === 'orchestrate')) {
       setText('');
-      await track('Orchestrator is running the team…', run(call('agent:orchestrate', {goal: brief, directions, assets: taggedAssets})));
+      await track('Orchestrator is running the team…', run(call('agent:orchestrate', {goal: brief, directions, assets: assetsOut})));
       toast('The Orchestrator finished. Every step is saved to history.', 'info');
       return onFinished();
     }
@@ -254,6 +303,13 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
       for (const src of videos) await inspire({src}, note);
       return;
     }
+    if (who?.name === 'library') {
+      setText('');
+      // its direction joins the attached styles, so the next @director or @orchestrator job follows it
+      const r = await track('Librarian is searching the library…', run(call<{directions: Direction[]}>('agent:library', {brief})));
+      if (r?.directions?.length) setDirections([...directions.filter((d) => !r.directions.some((x) => x.title === d.title)), ...r.directions]);
+      return onFinished();
+    }
     if (who?.name === 'slop') {
       setText('');
       await track('Slop Killer is checking…', run(call('agent:slop', {note: brief})));
@@ -266,15 +322,17 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
     }
     if (who?.custom || who?.name === 'editor') {
       setText('');
-      await track(`${who.custom ? who.name : 'Editor'} is working…`, run(call('agent:edit', {instruction: brief, selection: selection.map((c) => c.id), directions, assets: taggedAssets, agent: who.custom ? who.name : undefined})));
+      await track(`${who.custom ? who.name : 'Editor'} is working…`, run(call('agent:edit', {instruction: brief, selection: selection.map((c) => c.id), directions, assets: assetsOut, agent: who.custom ? who.name : undefined})));
       return onFinished();
     }
     if (override !== undefined || who?.name === 'director' || mode === 'generate') {
-      const p = await track('Director is planning…', run(call<Plan>('agent:plan', {brief, directions, assets: taggedAssets})));
+      const p = await track('Director is planning…', run(call<Plan>('agent:plan', {brief, directions, assets: assetsOut})));
       if (p) setPlan(p);
+      // nothing came back (an error is already shown): give the words back to edit and resend
+      else if (override === undefined) setText((t) => t || raw);
     } else {
       setText('');
-      await track('Editor is working…', run(call('agent:edit', {instruction: brief, selection: selection.map((c) => c.id), directions, assets: taggedAssets})));
+      await track('Editor is working…', run(call('agent:edit', {instruction: brief, selection: selection.map((c) => c.id), directions, assets: assetsOut})));
       onFinished();
     }
   };
@@ -299,7 +357,8 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
 
   const nRunning = agents.filter((a) => a.status === 'running').length;
   const header = (
-    <div className="panel-title ap-header">
+    <div className={`panel-title ap-header ${onDragHeader && !full ? 'draggable' : ''}`} onPointerDown={(e) => !full && !(e.target as HTMLElement).closest('button') && onDragHeader?.(e)} title={onDragHeader && !full ? 'Drag to dock it on the other side' : undefined}>
+      {onDragHeader && !full && <span className="grip"><Icon name="grip" size={14} /></span>}
       <span className="ap-h-title">Agents</span>
       {agents.length > 0 && <span className="ap-h-count" title={`${nRunning} working, ${agents.length} in this project`}>{nRunning ? <><i />{nRunning} working</> : `${agents.length}`}</span>}
       <span className="spacer" />
@@ -309,7 +368,8 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
       {full
         ? <button className="icon" title="Back to the sidebar (Esc)" onClick={() => onView('sidebar')}><Icon name="minimize" size={14} /></button>
         : <button className="icon" title="Full window: watch every agent work (⇧⌘A)" onClick={() => onView('full')}><Icon name="maximize" size={14} /></button>}
-      {!full && <button className="icon" title="Collapse" onClick={onCollapse}><Icon name="panelRight" size={14} /></button>}
+      {!full && onSwap && <button className="icon" title={`Move ${side === 'left' ? 'right' : 'left'}`} onClick={onSwap}><Icon name="swap" size={14} /></button>}
+      {!full && <button className="icon" title="Collapse" onClick={onCollapse}><Icon name={side === 'left' ? 'panelLeft' : 'panelRight'} size={14} /></button>}
     </div>
   );
 
@@ -318,7 +378,7 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
       <div className="fe-cast">{(['orchestrator', 'director', 'editor', 'music', 'scout'] as Role[]).map((r, i) => <span key={r} style={{['--i' as any]: i}}><Avatar agent={{name: ROLE_NAME[r], role: r, color: agentColor(r), status: 'done'}} size={34} /></span>)}</div>
       <b className="fe-title">What should we make?</b>
       <span className="fe-sub">{mode === 'orchestrate' ? 'Describe the goal. The Orchestrator divides it into tasks and the Director runs the reel.' : mode === 'generate' ? 'Describe a video. The Director plans the shots, Builders make them.' : 'Ask for a change. The Editor works on the timeline live.'}</span>
-      <span className="fe-keys"><kbd>@</kbd> agents, assets, styles · <kbd>Tab</kbd> accept a suggestion · <kbd>⌘↵</kbd> send</span>
+      <span className="fe-keys"><kbd>@</kbd> agents, assets, styles · <kbd>⌘V</kbd> paste a reference image · <kbd>Tab</kbd> accept a suggestion · <kbd>⌘↵</kbd> send</span>
     </div>
   );
 
@@ -352,6 +412,8 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
     </div>
   );
 
+  // agents waiting on the user: pinned above the chat box so a question is never missed
+  const asking = agents.filter((a) => a.question && a.status === 'running');
   // working agents first (asking, running, queued), then the rest newest first
   const rank = (a: Agent) => (a.question ? 0 : a.status === 'running' ? 1 : a.queued ? 2 : 3);
   const ordered = [...agents].sort((x, y) => rank(x) - rank(y) || y.startedAt - x.startedAt);
@@ -408,8 +470,34 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
   const MODES = [{id: 'orchestrate', icon: 'layers', label: 'Orchestrate', tip: 'The Orchestrator divides the goal into tasks; the Director runs the reel'}, {id: 'generate', icon: 'sparkles', label: 'Generate', tip: 'The Director plans shots for you to approve, then Builders make them'}, {id: 'edit', icon: 'scissors', label: 'Edit', tip: 'The Editor changes the timeline live'}] as const;
   const composer = (
     <div className="composer">
+      {asking.length > 0 && (
+        <div className="ask-tray" role="alert">
+          <div className="ask-tray-head"><span className="ask-dot" />{asking.length === 1 ? `${asking[0].name} is waiting for your answer` : `${asking.length} agents are waiting for your answer`}</div>
+          <div className="ask-tray-list">
+            {asking.map((a) => (
+              <div key={a.id} className="ask-tray-item" style={{['--c' as any]: a.color}}>
+                <button className="ask-tray-who" onClick={() => setViewing(a.id)} title="Open this agent"><i />{a.name}</button>
+                <QuestionBox a={a} run={run} compact />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {board && <TaskBoard board={board} onClose={() => setClosedBoard(boardKey)} />}
-      <div className="composer-box">
+      <div className={`composer-box ${refDrop ? 'ref-drop' : ''}`} onDragOver={(e) => [...e.dataTransfer.items].some((i) => i.type.startsWith('image/')) && (e.preventDefault(), e.stopPropagation(), setRefDrop(true))} onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setRefDrop(false)} onDrop={onRefDrop}>
+      {refDrop && <div className="ref-drop-hint"><Icon name="image" size={18} /> Drop to attach as a reference</div>}
+      {refs.length > 0 && (
+        <div className="ref-strip">
+          {refs.map((r) => (
+            <figure key={r.src} className="ref-thumb" title={`${r.name}: a reference the agents will see`}>
+              <img src={r.thumb} alt="" />
+              <button className="ref-x" title="Remove" onClick={() => setRefs((x) => x.filter((y) => y.src !== r.src))}><Icon name="x" size={10} /></button>
+              <button className="ref-use" title="Put this image into the media bin so it can be used in the video" onClick={() => useRef_(r.src)}>Use in video</button>
+            </figure>
+          ))}
+          <span className="ref-note">Agents will see {refs.length === 1 ? 'this image' : `these ${refs.length} images`}</span>
+        </div>
+      )}
       {(directions.length > 0 || selection.length > 0 || links.length > 0) && (
         <div className="chips">
           {selection.map((c) => <span key={c.id} className="chip clip-chip"><Icon name="clip" size={12} /> {c.name ?? c.scene ?? c.type}</span>)}
@@ -465,6 +553,7 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
           rows={2}
           value={text}
           placeholder={mode === 'orchestrate' ? 'Describe the goal. The Orchestrator plans, builds and edits with the whole team until it is done. Type @ to tag assets or styles.' : mode === 'generate' ? 'Describe the video, or type @ to pick an agent. Paste a reel link and @scout turns it into a style.' : selection.length ? 'What should change in the selected clips? Type @ for agents.' : 'e.g. cut the first 2 seconds, add a title over the intro. Type @ for agents.'}
+          onPaste={onPaste}
           onChange={(e) => (setText(e.target.value), setCaret(e.target.selectionStart), setPick(0))}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={(e) => {
@@ -480,7 +569,8 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
               if (e.key === 'ArrowRight' && (e.metaKey || e.altKey)) return (e.preventDefault(), acceptGhost(true));
               if (e.key === 'Escape') return (e.preventDefault(), setGhost(''));
             }
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
+            // Enter sends; Shift+Enter starts a new line (⌘↵ still sends)
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), submit());
           }}
         />
       </div>
@@ -490,7 +580,8 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
         </div>
         <button className="icon" title="Add media to the prompt, or a reference video for Scout" onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          setCardMenu({x: r.left, y: r.top - 84, items: [
+          setCardMenu({x: r.left, y: r.top - 118, items: [
+            {label: 'Attach reference images…', onClick: () => addRefs({pick: true})},
             {label: 'Add media to this prompt…', onClick: attachAsset},
             {label: 'Break down a reference video (Scout)…', disabled: !!busy, onClick: () => inspire({pick: true}, text.trim() || undefined)},
           ]});

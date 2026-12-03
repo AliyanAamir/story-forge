@@ -3,6 +3,12 @@ name: video-talkcraft
 description: 终极口播视频 skill：中文口播稿 + 成品配音 → CPU 字级时间戳 → SHOTBOOK 层矩阵分镜 → Remotion 电影感成片（横屏默认/竖屏）。当用户要"做口播视频"、"解说/科普视频"、"把文案变成视频"、"给配音配画面动效"时使用。默认使用成品配音，可选 Fish Audio 从稿子合成配音与时间戳；数字人生成技术不在本 skill 内（人物素材是输入）。含统一视觉语言（Apple 范式）、108 张动效配方卡、镜头三面分层工作单、七层镜头反PPT系统（极缓推拉相机/让位，运动做减法）、六式运动承接转场（每式一卡）、长镜头世界画布、anime.js+three.js 桥、自动静止检测 + 独立 subagent 评估循环。
 ---
 
+**In Storyforge.** This skill was written for its own Remotion project. Storyforge renders with HyperFrames and has
+no Remotion: do not create the project, install its runtime or run its scripts and `npx remotion` commands. Use it
+for the craft (story, script, shot design, pacing, effect recipes, sound), build each shot as a Storyforge scene
+(`scenes/<Name>.html`, see `storyforge-scenes`) and translate any React/Remotion code with
+`storyforge-scenes/references/remotion-mapping.md`. Voice-over, captions, music and sound go through the app's tools.
+
 # video-talkcraft — 口播视频 skill
 
 三大来源合体：**管线**（配音→字级时间戳→Remotion）+ **词汇**（108 张动效配方卡，全配可播 demo + 自包含 tsx）+ **镜头**（七层模型反 PPT 系统）+ **视觉语言**（Apple 范式默认版）。

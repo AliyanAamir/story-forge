@@ -1,0 +1,25 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #barchart { position: absolute; left: 10%; right: 10%; top: 30%; height: 640px; display: flex; align-items: flex-end; gap: 36px; }
+    .barchart-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; gap: 14px; }
+    .barchart-bar { width: 100%; height: 100%; background: var(--sf-accent); border-radius: 16px 16px 4px 4px; }
+    .barchart-col p { font-size: 36px; margin: 0; }
+  </style>
+  <div id="root" data-composition-id="BarChart" data-width="1080" data-height="1920">
+    <div class="sf-bg-solid"></div>
+    <div id="barchart">
+      <div class="barchart-col"><div class="barchart-bar" data-value="35"></div><p id="barchart-l1" class="sf-sans" data-sf-text="label1">2023</p></div>
+      <div class="barchart-col"><div class="barchart-bar" data-value="62"></div><p id="barchart-l2" class="sf-sans" data-sf-text="label2">2024</p></div>
+      <div class="barchart-col"><div class="barchart-bar" data-value="100"></div><p id="barchart-l3" class="sf-sans" data-sf-text="label3">2025</p></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.bars(tl, '#barchart .barchart-bar', {at: 0.2, stagger: 0.18});
+      sf.reveal(tl, '#barchart p', {at: 0.2, preset: 'fade', stagger: 0.18});
+      sf.done('BarChart', tl);
+    })();
+  </script>
+</template>

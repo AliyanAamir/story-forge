@@ -1,0 +1,27 @@
+<template>
+  <!-- Playful pop-up type: the letters jump up one by one with a tilt, squash as they land and keep bobbing like
+       stickers. Sits over footage (transparent). Line one is the set-up, line two the word that lands. -->
+  <style>
+    #root { position: absolute; inset: 0; }
+    #popwords-stack { position: absolute; left: 5%; right: 5%; top: 12%; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .popwords-line { margin: 0; font-family: var(--sf-display); font-weight: 800; line-height: 1; letter-spacing: -0.02em; color: var(--sf-text); white-space: nowrap; }
+    #popwords-l1 { font-size: 120px; transform: rotate(-3deg); }
+    #popwords-l2 { font-size: 220px; color: var(--sf-accent); transform: rotate(2deg); }
+  </style>
+  <div id="root" data-composition-id="PopWords" data-width="1080" data-height="1920">
+    <div id="popwords-stack">
+      <h2 id="popwords-l1" class="popwords-line sf-poptype" data-sf-text="line1">wait for it</h2>
+      <h1 id="popwords-l2" class="popwords-line sf-poptype" data-sf-text="line2">BOOM</h1>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.fit('.popwords-line', {width: 0.86});
+      sf.pop(tl, '#popwords-l1', {at: 0.05, by: 'char', wobble: 3, out: 2.2});
+      sf.pop(tl, '#popwords-l2', {at: 0.55, by: 'char', tilt: 20, stagger: 0.05, wobble: 6, out: 2.25});
+      tl.set({}, {}, 2.5);
+      sf.done('PopWords', tl);
+    })();
+  </script>
+</template>

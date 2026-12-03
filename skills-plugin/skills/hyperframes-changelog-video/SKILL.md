@@ -5,6 +5,19 @@ metadata:
   internal: true
 ---
 
+**In Storyforge.** This is a complete pipeline for a separate HyperFrames project (its own scaffold, TTS and
+render). Storyforge does not run it: use it as a craft reference for changelog-style videos (script voice, the
+visualization registry, pacing, mock-UI scenes), build the scenes as `scenes/<Name>.html` with `storyforge-scenes`,
+and use the app's voice-over, music and caption tools.
+
+| The skill says | In Storyforge |
+| --- | --- |
+| the master timeline / `index.html` / `window.__timelines["main"]` | written by the app from the timeline; never edit it. A seam is the cut between two clips: put the exit tween at the end of the outgoing scene and the entry tween at the start of the incoming one, or ask the editor for a timeline transition |
+| `compositions/<name>.html` | `scenes/<Name>.html` (`storyforge-scenes`) |
+| `assets/<file>` | `public/media/<file>`; fonts are installed |
+| `window.__timelines["<id>"] = tl` | `sf.done('<Name>', tl)` |
+| `npx hyperframes …` (lint, check, snapshot, render) | the app checks scenes; `preview_scene` shows frames; the user exports |
+
 # Changelog → Branded Video
 
 <!-- skill-scripts: relative-ok, runs from the HyperFrames repo root -->

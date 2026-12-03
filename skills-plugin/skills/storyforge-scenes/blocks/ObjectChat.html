@@ -1,0 +1,23 @@
+<template>
+  <!-- A short exchange as chat bubbles that pop in one after the other, the reply in the accent colour.
+       Transparent: sits over footage, in the upper part. -->
+  <style>
+    #root { position: absolute; inset: 0; }
+    #objectchat-thread { position: absolute; left: 7%; right: 7%; top: 10%; display: flex; flex-direction: column; gap: 22px; }
+  </style>
+  <div id="root" data-composition-id="ObjectChat" data-width="1080" data-height="1920">
+    <div id="objectchat-thread">
+      <div class="sf-o sf-o-bubble them objectchat-b" data-sf-text="them">did anyone review this?</div>
+      <div class="sf-o sf-o-bubble me objectchat-b" data-sf-text="me">the AI said it was fine</div>
+      <div class="sf-o sf-o-bubble them objectchat-b" data-sf-text="them2">...</div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.place(tl, '.objectchat-b', {at: 0.1, from: 'pop', stagger: 0.55, float: 5, dur: 0.45, out: 2.7});
+      tl.set({}, {}, 3);
+      sf.done('ObjectChat', tl);
+    })();
+  </script>
+</template>

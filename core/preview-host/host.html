@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Storyforge preview</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  hyperframes-player { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #ed { position: fixed; inset: 0; z-index: 10; touch-action: none; user-select: none; }
+  #hover { position: fixed; display: none; pointer-events: none; outline: 1.5px dashed rgba(255,255,255,.55); border-radius: 3px; }
+  #sel { position: fixed; display: none; pointer-events: none; outline: 2px solid #7c5cff; box-shadow: 0 0 0 1px rgba(0,0,0,.4); border-radius: 3px; }
+  #sel i { position: absolute; width: 12px; height: 12px; border-radius: 6px; background: #fff; border: 2px solid #7c5cff; pointer-events: auto; box-sizing: border-box; }
+  #sel i[data-handle=nw] { left: -7px; top: -7px; cursor: nw-resize; }
+  #sel i[data-handle=ne] { right: -7px; top: -7px; cursor: ne-resize; }
+  #sel i[data-handle=sw] { left: -7px; bottom: -7px; cursor: sw-resize; }
+  #sel i[data-handle=se] { right: -7px; bottom: -7px; cursor: se-resize; }
+  .guide { position: fixed; display: none; background: #ff4fd8; pointer-events: none; }
+  #gv { top: 0; bottom: 0; left: 50%; width: 1px; }
+  #gh { left: 0; right: 0; top: 50%; height: 1px; }
+</style>
+<script src="/__sf/player.js"></script>
+</head>
+<body>
+<hyperframes-player id="player" assets-loading-ui="none" disable-click-to-play></hyperframes-player>
+<div id="ed">
+  <div id="hover"></div>
+  <div id="sel"><i data-handle="nw"></i><i data-handle="ne"></i><i data-handle="sw"></i><i data-handle="se"></i></div>
+  <div class="guide" id="gv"></div>
+  <div class="guide" id="gh"></div>
+</div>
+<script src="/__sf/host.js"></script>
+</body>
+</html>

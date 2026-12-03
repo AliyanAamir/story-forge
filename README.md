@@ -5,12 +5,13 @@ A macOS video editor with a team of Claude agents built in. Edit footage on a mu
 ## What it does
 
 - **Timeline editor.** Video, image, text, audio and motion-graphic clips on any number of video and audio tracks. Move, trim, split, ripple delete, duplicate, snap, hide, mute and lock tracks, set opacity, scale, position, volume and fades, and undo/redo everything.
-- **Generate.** Write a brief and pick presets to blend. The **Director** (Claude Fable 5.2) returns a shot list you can edit and approve. **Builders** (Claude Opus 5.5) build each scene in parallel as Remotion code. The **Reviewer** (Fable) renders frames, inspects them, and sends fixes back once.
+- **Generate.** Write a brief and pick presets to blend. The **Director** (Claude Fable 5.2) returns a shot list you can edit and approve. **Builders** (Claude Opus 5.5) build each scene in parallel as HyperFrames scenes (HTML + GSAP). The **Reviewer** (Fable) renders frames, inspects them, and sends fixes back once.
 - **Edit.** The **Editor** (Opus) changes the timeline through the same operations you use (it can't break the rules your own edits follow). It can call Builders for new titles, lower thirds and overlays.
-- **Multi-cursor.** Every running agent has a named, coloured cursor that moves to the clip it's working on. The clip glows in the agent's colour.
+- **Multi-cursor.** While an agent acts, its named, coloured cursor glides to the clip it is changing, on the timeline and on the preview, and clicks; several agents show at once. No cursors sit idle.
+- **Edit inside motion graphics.** Double-click a motion graphic in the preview to enter it: click any element, drag to move, drag a corner to resize, double-click to retype, and change colour, size, weight or opacity from its toolbar. Edits save into the scene file and undo like any other edit.
 - **Prompt library.** 16 original presets in 11 categories. **Sync prompt-motion.com** pulls that gallery's prompts into a local library with creator credit.
 - **History.** Every agent run and export is a git commit in the project folder. Restore any version from History.
-- **Export.** Renders an H.264 MP4 with Remotion.
+- **Export.** Renders with [HyperFrames](https://github.com/heygen-com/hyperframes) in a headless Chrome shipped with the app: MP4 (H.264 or HEVC), ProRes, WebM, GIF, MP3 or WAV, with optional cinematic motion blur. Nothing is sent anywhere.
 
 ## Claude access
 
@@ -30,22 +31,26 @@ Subscription use draws on your plan's limits. Parallel agents use them faster; s
 
 Download the DMG from Releases, drag **Storyforge** to Applications. The build is not notarised yet, so the first time, right-click the app and choose **Open** (or run `xattr -cr "/Applications/Storyforge.app"`).
 
-Projects live in `~/Storyforge/<name>/` (older installs keep using `~/VideoStudio/`). Each one is a Remotion project: `project.json` (the timeline), `scenes/*.tsx` (motion graphics), `public/media/` (imported files), `out/` (exports).
+Projects live in `~/Storyforge/<name>/` (older installs keep using `~/VideoStudio/`). Each one is a HyperFrames project: `project.json` (the timeline), `scenes/*.html` (motion graphics), `public/media/` (imported files), `out/` (exports). `index.html` is written from `project.json` and `kit/` is the app's (both are recreated). Projects from before the move to HyperFrames keep their old scenes in `legacy/scenes/` and offer to convert them when opened.
 
 ## Develop
 
 ```bash
 npm install
+node scripts/fetch-chrome.mjs   # the headless Chrome renders use (once)
+node scripts/fetch-ffprobe.mjs  # ffprobe matching the bundled ffmpeg (once)
 npm run dev        # build the UI and start Electron
 npm test           # timeline engine tests
 npm run dist       # build release/Storyforge-<version>-arm64.dmg
 node scripts/e2e.mjs   # full agent run against your Claude login (uses real usage)
 ```
 
-Layout: `electron/` (main process, preload), `core/` (timeline engine, agents, project, render, library), `ui/` (React renderer), `template/` (new-project template), `presets/`.
+Layout: `electron/` (main process, preload), `core/` (timeline engine, agents, project, compose and render, preview, library), `ui/` (React renderer), `template/` (new-project template and the scene kit in `template/kit/`), `presets/`, `assets/fonts/` (the curated fonts, from `scripts/gen-fonts.mjs`).
 
 ## Licences and content
 
 - Code: MIT.
-- **Remotion** is free for individuals and companies of up to 3 people. Larger companies need a [company licence](https://remotion.pro).
+- **HyperFrames** is Apache-2.0. Its usage reporting is never used: Storyforge does not install its CLI, sets its opt-outs and blocks its analytics hosts.
+- **GSAP** and its plugins are free under GSAP's standard licence.
+- Fonts in `assets/fonts` are from Google Fonts (OFL / Apache).
 - **prompt-motion.com** prompts belong to their creators. The sync stores them only on your Mac, keeps credit links, and is never committed or redistributed. Don't ship synced content in a build.

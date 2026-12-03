@@ -19,7 +19,7 @@ Slop is technique without purpose: anything a viewer reads as "an AI made this" 
 - **S-10 AI palette.** Purple-to-blue, blue-to-cyan or purple-to-pink gradients, neon on black, radial orbs, rainbow washes. Allowed only as the brand's own colours.
 - **S-11 Glass.** Backdrop blur or frosted cards: at most one element per video, never the look of the whole piece.
 - **S-12 Decorative backgrounds.** Mesh, aurora or blob gradients, grid or dot-paper backgrounds with no reason in the subject.
-- **S-13 Glow and particles.** Glow, light sweeps, particles or lens flares: at most one focal accent at a time.
+- **S-13 Glow and particles.** Glow, light sweeps, particles or lens flares: at most one focal accent at a time. Light on type is the exception when it is done as a lens would: a soft bloom in one colour (white or the accent) on the hero word, the step caption or the captions, never on body text and never in two colours. Glowing grid lines are a backdrop, thin and soft, behind the person.
 - **S-14 Floating.** A soft shadow on everything. Shadows mark elevation or contact with a surface, nothing else.
 - **S-15 Card kit.** Identical rounded cards with one radius and the same grey shadow, centred card after centred card, icon-in-a-rounded-square grids.
 - **S-16 Template chrome.** Tracked ALL-CAPS eyebrow labels above every heading; meta strings joined with middle dots ("A · B · C"); "→" on every label; 01 / 02 / 03 numbering on content that is not a sequence; a mono font for every small label; near-black (#0B0B0B, #111) standing in for black.
@@ -38,6 +38,8 @@ Slop is technique without purpose: anything a viewer reads as "an AI made this" 
 - **S-32 Transition spam.** A transition on most cuts, the same transition everywhere, glitch, flash, whip or zoom used as filler. Most cuts are clean; a transition marks a change.
 - **S-33 Sound effect spam.** A whoosh on every cut. About 3-6 effects per 30 s, each on a real moment.
 - **S-34 Effect budget, per 30 s.** Impact frames on 2-5 hits; aura 1-3 times, on the hero only; 3D or sparkle type 2-3 times at most (the hook and the payoff); zoom punches only on key words. Grain at most 0.5, vignette at most 0.6.
+- **S-35 Repeats.** A showy effect is a one-off: each transition type, each impact style, the light streak, the glow ring, aura, blank frames and each designed scene appears once per video (a clean punch hit up to three times). The second big moment gets a different treatment, not the first one again. Inside scenes the same holds for how type arrives: do not pop, blur-in or type-on every line.
+- **S-36 Looks stay behind the person.** A look that recolours the picture (impact frames, a tint, a wash, a glow, a background blow-up) goes on the room, never on the speaker: their cut-out stays on top in its real colours.
 
 ## Copy (every on-screen word; captions keep the speaker's words)
 - **S-40 Buzzwords.** Unlock, unleash, elevate, empower, supercharge, seamless, effortless, revolutionise, game-changer, next-level, cutting-edge, state-of-the-art, AI-powered, leverage, synergy, delve, embark, realm, tapestry, landscape, "the future of", "transform your", "like never before", "say goodbye to", "the ultimate", powerful, intelligent.

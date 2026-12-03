@@ -3,6 +3,12 @@ name: animated-shorts
 description: Make a ~55-70 s vertical cartoon story short in the "2D characters in a colourful 3D world" style (flat bean-head cartoon cards with ink outlines, painted 3D town/world with black ink lines, saturated sky, depth-of-field backgrounds, gliding cameras, voice narration, synthesized SFX + march-style music), rendered with three.js inside Remotion. Proven on "The Bridge That Fell for a Song" (2026-10-31). Use when the user asks for another video "like the bridge video", "like the soldiers/bridge short", "in that cartoon 3D style", a history/science story short with cartoon characters in 3D, or says "use the cartoon short skill".
 ---
 
+**In Storyforge.** This skill was written for its own Remotion project. Storyforge renders with HyperFrames and has
+no Remotion: do not create the project, install its runtime or run its scripts and `npx remotion` commands. Use it
+for the craft (story, script, shot design, pacing, effect recipes, sound), build each shot as a Storyforge scene
+(`scenes/<Name>.html`, see `storyforge-scenes`) and translate any React/Remotion code with
+`storyforge-scenes/references/remotion-mapping.md`. Voice-over, captions, music and sound go through the app's tools.
+
 # Cartoon 3D story short (three.js + Remotion)
 
 Proven example: **The Bridge That Fell for a Song**. It is an original 67 s short about the 1831 Broughton bridge and 74 soldiers marching in step.

@@ -1,0 +1,27 @@
+<template>
+  <!-- Lit type that looks filmed: a small line arrives, then the big word is found by the lens (out of focus to
+       sharp) and its light comes up like a sign switching on. Transparent: sits over footage. -->
+  <style>
+    #root { position: absolute; inset: 0; }
+    #glowtype-wrap { position: absolute; left: 7%; right: 7%; top: 30%; color: #fff; }
+    #glowtype-small { font-family: var(--sf-sans); font-weight: 500; font-size: 54px; letter-spacing: -0.01em; margin: 0 0 6px 6px; }
+    #glowtype-big { font-family: var(--sf-sans); font-weight: 700; font-size: 190px; line-height: 0.95; letter-spacing: -0.035em; margin: 0; white-space: nowrap; transform-origin: 0 60%; }
+  </style>
+  <div id="root" data-composition-id="GlowType" data-width="1080" data-height="1920">
+    <div id="glowtype-wrap">
+      <p id="glowtype-small" class="sf-glowtype" style="--g: 0.45" data-sf-text="small">it's called</p>
+      <p id="glowtype-big" data-sf-text="word">Storyforge</p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.fit('#glowtype-big', {width: 0.86});
+      sf.focus(tl, '#glowtype-small', {at: 0.05, dur: 0.45, out: 2.5});
+      sf.focus(tl, '#glowtype-big', {at: 0.3, dur: 0.8, out: 2.55});
+      sf.glow(tl, '#glowtype-big', {at: 0.85, amount: 0.85, pulse: true, out: 2.5});
+      tl.set({}, {}, 2.95);
+      sf.done('GlowType', tl);
+    })();
+  </script>
+</template>

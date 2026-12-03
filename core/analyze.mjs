@@ -229,7 +229,8 @@ export function review(dir, project, {from = 0, end} = {}) {
   const talk = clips.filter((c) => c.type === 'video' && !muted.has(c.track) && (c.volume ?? 1) > 0 && project.media?.find((x) => x.src === c.src)?.hasAudio && c.role !== 'music');
   const talkSecs = talk.reduce((n, c) => n + c.duration, 0) / fps;
   const music = clips.filter((c) => c.type === 'audio' && (c.role === 'music' || c.duck !== undefined));
-  if (talkSecs > 8 && !music.length) issues.push(`No music bed under ${Math.round(talkSecs)}s of talking footage: call compose_music (it places the bed and ducks it under the voice).`);
+  if (talkSecs > 8 && !music.length) issues.push(`No music bed under ${Math.round(talkSecs)}s of talking footage: lay in a real track (search_free_music or Epidemic; it is ducked under the voice).`);
+  if (music.some((c) => /\(placeholder\)/.test(c.name ?? ''))) issues.push('The music is a synthesized placeholder: replace it with a real track (search_free_music or Epidemic) before export.');
   if (music.length && talkSecs > 3 && music.some((c) => !c.volumeKeys?.length)) issues.push('Music is not ducked under the voice: set duck on the music clip or call duck_music.');
   if (talkSecs > 8 && !clips.some((c) => c.type === 'captions')) issues.push('Spoken footage has no captions: call add_captions.');
   for (const list of Object.values(byTrack)) {

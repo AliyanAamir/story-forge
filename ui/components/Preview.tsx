@@ -1,19 +1,22 @@
 import React, {forwardRef, useEffect, useImperativeHandle, useRef, useState} from 'react';
-import {Agent, call, Clip, Project} from '../api';
+import {Agent, call, Clip, Gesture, Project} from '../api';
 import {Icon} from './Icon';
 import {lineAt, linesOf, replaceLine} from '../captions';
 
-export type PreviewHandle = {seek: (f: number) => void; toggle: () => void; refresh: () => void};
+export type PreviewHandle = {seek: (f: number) => void; toggle: () => void; refresh: () => void; send: (msg: object) => void};
+export type SceneMode = {scene: string; clip: string; sel: string | null};
 
 type Props = {
   url: string; project: Project; agents: Agent[]; onFrame: (f: number) => void; onPlaying: (p: boolean) => void;
   selection: string[]; onPick: (id: string | null, add: boolean) => void; doOp: (name: string, args: object) => Promise<any>;
-  run: <T>(p: Promise<T>) => Promise<T | undefined>; getFrame: () => number;
+  run: <T>(p: Promise<T>) => Promise<T | undefined>; getFrame: () => number; gestures?: Gesture[];
+  // a motion graphic opened for editing in the preview (double-click it), and the element selected inside it
+  onSceneMode?: (m: SceneMode | null) => void;
 };
 
-// The preview is the project's own Remotion Player, served by the project's Vite server inside an iframe.
-// Inside it an editor layer selects, moves and resizes what is on screen; changes come back here as clip edits.
-export const Preview = forwardRef<PreviewHandle, Props>(({url, project, onFrame, onPlaying, selection, onPick, doOp, run, getFrame}, ref) => {
+// The preview is the project's HyperFrames composition in <hyperframes-player>, served by core/preview.mjs inside an
+// iframe. Inside it an editor layer selects, moves and resizes what is on screen; changes come back here as clip edits.
+export const Preview = forwardRef<PreviewHandle, Props>(({url, project, onFrame, onPlaying, selection, onPick, doOp, run, getFrame, gestures = [], onSceneMode}, ref) => {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [key, setKey] = useState(0);
   const latest = useRef(project);
@@ -25,8 +28,9 @@ export const Preview = forwardRef<PreviewHandle, Props>(({url, project, onFrame,
   useImperativeHandle(ref, () => ({
     seek: (frame) => post({type: 'seek', frame}),
     toggle: () => post({type: 'toggle'}),
-    // new scene files need a fresh module graph; HMR covers edits to existing ones
+    // a new or edited scene file needs the composition rebuilt
     refresh: () => setKey((k) => k + 1),
+    send: (msg) => post(msg),
   }));
 
   useEffect(() => {
@@ -38,6 +42,10 @@ export const Preview = forwardRef<PreviewHandle, Props>(({url, project, onFrame,
       if (m.type === 'playing') onPlaying(m.playing);
       if (m.type === 'pick') (onPick(m.id, !!m.shift), m.id || setEditing(null));
       if (m.type === 'update' && m.id) doOp('updateClip', {id: m.id, patch: m.patch});
+      // a hand edit inside a motion graphic: saved into its scene file (one undo step)
+      if (m.type === 'sceneEdit' && m.scene && m.id) run(call('scene:edit', m.scene, m.id, m.patch));
+      if (m.type === 'sceneAnim' && m.scene && m.edits?.length) run(call('scene:anim', m.scene, m.edits));
+      if (m.type === 'sceneMode') onSceneMode?.(m.scene ? {scene: m.scene, clip: m.clip, sel: m.sel ?? null} : null);
       if (m.type === 'edit' && m.id) {
         const c = latest.current.clips.find((x) => x.id === m.id);
         if (c && (c.type === 'text' || c.type === 'captions')) setEditing(m.id);
@@ -47,11 +55,15 @@ export const Preview = forwardRef<PreviewHandle, Props>(({url, project, onFrame,
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, [onFrame, onPlaying, onPick, doOp, sel?.id]);
+  }, [onFrame, onPlaying, onPick, doOp, sel?.id, onSceneMode]);
 
   useEffect(() => {
     post({type: 'project', project});
   }, [project]);
+  // agents' actions: the stage shows a cursor going to what each one changes
+  useEffect(() => {
+    if (gestures.length) post({type: 'gestures', list: gestures});
+  }, [gestures]);
   useEffect(() => {
     post({type: 'select', id: sel?.id ?? null});
     if (editing && editing !== sel?.id) setEditing(null);

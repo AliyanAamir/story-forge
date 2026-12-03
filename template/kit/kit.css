@@ -1,0 +1,156 @@
+/* Storyforge scene kit styles. Theme variables (--sf-accent, --sf-display, ...) come from kit/theme.css,
+   written by the app from the project theme. Use the variables, not your own palette, unless the brief says so. */
+
+/* ---------- layout ---------- */
+.sf-fill { position: absolute; inset: 0; }
+.sf-safe { position: absolute; inset: 5% 6%; }
+.sf-vertical .sf-safe { inset: 8% 7% 22% 7%; }
+.sf-place { position: absolute; left: 6%; right: 6%; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.sf-place-top { top: 8%; }
+.sf-place-upper { top: 22%; }
+.sf-place-center { top: 50%; transform: translateY(-50%); }
+.sf-place-lower { bottom: 26%; }
+.sf-place-bottom { bottom: 8%; }
+.sf-left { align-items: flex-start; text-align: left; }
+.sf-right { align-items: flex-end; text-align: right; }
+
+/* ---------- type ---------- */
+.sf-display { font-family: var(--sf-display); font-weight: 800; line-height: 1.02; letter-spacing: -0.035em; color: var(--sf-text); margin: 0; }
+.sf-sans { font-family: var(--sf-sans); color: var(--sf-text); margin: 0; }
+.sf-mono { font-family: var(--sf-mono); color: var(--sf-text); margin: 0; }
+.sf-muted { color: var(--sf-muted); }
+.sf-accent { color: var(--sf-accent); }
+.sf-upper { text-transform: uppercase; }
+.sf-mask { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: 0.1em; margin-bottom: -0.1em; }
+.sf-w, .sf-c { display: inline-block; white-space: pre; }
+.sf-hl { position: relative; display: inline-block; white-space: pre; z-index: 0; --sf-hl-p: 0; }
+.sf-hl::before { content: ''; position: absolute; left: -0.08em; right: -0.08em; bottom: 0.06em; height: 0.42em; background: var(--sf-hl, var(--sf-accent)); opacity: 0.85; transform: scaleX(var(--sf-hl-p)) skewX(-8deg); transform-origin: left center; border-radius: 0.12em; z-index: -1; }
+
+/* ---------- surfaces ---------- */
+.sf-bg-solid { position: absolute; inset: 0; background: var(--sf-bg); }
+.sf-bg-grid { position: absolute; inset: 0; background-color: var(--sf-bg); background-image: linear-gradient(color-mix(in srgb, var(--sf-text) 7%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--sf-text) 7%, transparent) 1px, transparent 1px); background-size: 64px 64px; }
+.sf-bg-spotlight { position: absolute; inset: 0; background: radial-gradient(70% 55% at 50% 40%, color-mix(in srgb, var(--sf-surface) 92%, white), var(--sf-bg) 70%); }
+.sf-bg-mesh { position: absolute; inset: -20%; background: radial-gradient(40% 40% at 20% 30%, color-mix(in srgb, var(--sf-accent) 45%, transparent), transparent 70%), radial-gradient(45% 45% at 80% 70%, color-mix(in srgb, var(--sf-accent2) 40%, transparent), transparent 70%), var(--sf-bg); }
+.sf-bg-aurora { position: absolute; inset: -20%; background: conic-gradient(from 200deg at 50% 60%, var(--sf-bg), color-mix(in srgb, var(--sf-accent) 35%, var(--sf-bg)), var(--sf-bg), color-mix(in srgb, var(--sf-accent2) 30%, var(--sf-bg)), var(--sf-bg)); filter: blur(60px); }
+.sf-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,var(--sf-vignette, 0.5)) 100%); }
+.sf-grain { position: absolute; inset: 0; pointer-events: none; opacity: var(--sf-grain, 0.07); mix-blend-mode: overlay; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.sf-texture-paper { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; opacity: 0.35; background: radial-gradient(circle at 30% 20%, rgba(255,250,235,.6), transparent 60%), repeating-linear-gradient(0deg, rgba(120,100,60,.05) 0 2px, transparent 2px 5px); }
+.sf-texture-halftone { position: absolute; inset: 0; pointer-events: none; opacity: 0.18; background-image: radial-gradient(circle, #000 1.6px, transparent 1.8px); background-size: 9px 9px; mix-blend-mode: multiply; }
+.sf-texture-vhs { position: absolute; inset: 0; pointer-events: none; opacity: 0.22; background: repeating-linear-gradient(0deg, rgba(255,255,255,.08) 0 1px, transparent 1px 4px); mix-blend-mode: screen; }
+.sf-texture-photocopy { position: absolute; inset: 0; pointer-events: none; opacity: 0.25; filter: contrast(2); background: repeating-radial-gradient(circle at 40% 60%, rgba(0,0,0,.06) 0 1px, transparent 1px 3px); mix-blend-mode: multiply; }
+.sf-texture-film-burn { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen; background: radial-gradient(60% 50% at 90% 10%, rgba(255,140,60,.55), transparent 70%), radial-gradient(40% 40% at 5% 95%, rgba(255,60,40,.35), transparent 70%); }
+
+/* ---------- pieces ---------- */
+.sf-glass { position: relative; padding: 44px; border-radius: 40px; background: color-mix(in srgb, var(--sf-surface) 55%, transparent); border: 1px solid color-mix(in srgb, var(--sf-text) 14%, transparent); backdrop-filter: blur(24px); box-shadow: 0 30px 80px rgba(0,0,0,.35); }
+.sf-card { position: relative; padding: 44px; border-radius: 28px; background: var(--sf-surface); color: var(--sf-text); }
+.sf-sticker { display: inline-block; padding: 0.25em 0.6em; background: var(--sf-text); color: var(--sf-bg); border: 10px solid #fff; border-radius: 18px; transform: rotate(-4deg); box-shadow: 0 14px 30px rgba(0,0,0,.35); font-family: var(--sf-display); font-weight: 900; }
+.sf-chip { display: inline-flex; align-items: center; gap: 0.4em; padding: 0.35em 0.8em; border-radius: 999px; background: var(--sf-accent); color: var(--sf-bg); font-family: var(--sf-sans); font-weight: 700; }
+.sf-chip.neutral { background: var(--sf-surface); color: var(--sf-text); }
+.sf-chip.danger { background: #ff4d4d; color: #fff; }
+.sf-chip.success { background: #2ecc71; color: #06210f; }
+.sf-stamp { display: inline-block; padding: 0.1em 0.4em; border: 0.08em solid var(--sf-accent2); color: var(--sf-accent2); font-family: var(--sf-display); font-weight: 900; text-transform: uppercase; transform: rotate(-6deg); }
+.sf-bar-track { position: relative; height: 22px; border-radius: 11px; background: color-mix(in srgb, var(--sf-text) 14%, transparent); overflow: hidden; }
+.sf-bar-fill { position: absolute; inset: 0; background: var(--sf-accent); border-radius: inherit; }
+
+/* ---------- 3D type (sf.text3d) ---------- */
+.sf-3d { position: relative; display: inline-block; font-family: var(--sf-display); font-weight: 900; line-height: 1; letter-spacing: -0.01em; white-space: pre; }
+.sf-3d > span { white-space: pre; }
+.sf-3d-side { color: var(--sf-3d-side); }
+.sf-3d-bevel, .sf-3d-face, .sf-3d-glint { position: absolute; inset: 0; }
+.sf-3d-bevel { color: rgba(255,255,255,.75); transform: translateY(-0.015em); }
+.sf-3d-face, .sf-3d-glint { -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent; }
+.sf-3d-face { background-image: linear-gradient(180deg, var(--s0) 0%, var(--s1) 38%, var(--s2) 52%, var(--s3) 70%, var(--s4) 100%); }
+.sf-3d-glint { background-image: linear-gradient(105deg, transparent 42%, rgba(255,255,255,.95) 50%, transparent 58%); background-size: 250% 100%; background-position: 150% 0; }
+.sf-3d-chrome { --s0: #ffffff; --s1: #cfd4dc; --s2: #f7f9fb; --s3: #7f8894; --s4: #e6eaef; --sf-3d-side: #3f454e; }
+.sf-3d-gold { --s0: #fff7c2; --s1: #ffd84a; --s2: #e3a300; --s3: #fff0a0; --s4: #8a5a00; --sf-3d-side: #5e3a00; }
+.sf-3d-candy { --s0: #ffe6f7; --s1: #ff7ad9; --s2: #c03bff; --s3: #ffd3f6; --s4: #7a1fd1; --sf-3d-side: #45107f; }
+.sf-3d-ice { --s0: #ffffff; --s1: #c4f5ff; --s2: #5fd3ff; --s3: #eafdff; --s4: #2a8fd6; --sf-3d-side: #16497c; }
+.sf-3d-accent { --s0: #ffffff; --s1: color-mix(in srgb, var(--sf-accent) 55%, white); --s2: var(--sf-accent); --s3: color-mix(in srgb, var(--sf-accent) 35%, white); --s4: color-mix(in srgb, var(--sf-accent) 60%, black); --sf-3d-side: color-mix(in srgb, var(--sf-accent) 35%, black); }
+
+/* sticker type: a thick outline and a hard offset shadow, for playful pop-up words (pair with sf.pop) */
+.sf-poptype { -webkit-text-stroke: 0.11em var(--sf-stroke, #111); paint-order: stroke fill; text-shadow: 0.05em 0.075em 0 var(--sf-stroke, #111); }
+.sf-poptype .sf-accent, .sf-poptype.sf-accent { color: var(--sf-accent); }
+
+/* lit type: light blooming around the letters like a bright title in a lens (sf.glow raises --g; or set --g yourself) */
+.sf-glowtype { --g: 0.8; --sf-glow: currentColor; text-shadow: 0 0 calc(var(--g) * 0.07em) color-mix(in srgb, var(--sf-glow) 90%, transparent), 0 0 calc(var(--g) * 0.26em) color-mix(in srgb, var(--sf-glow) 60%, transparent), 0 0 calc(var(--g) * 0.7em) color-mix(in srgb, var(--sf-glow) 34%, transparent), 0 0.05em 0.3em rgba(0,0,0,.45); }
+/* type that looks filmed, not rendered: a breath of softness and a faint halation (pair with sf.focus) */
+.sf-lens { filter: blur(0.6px); text-shadow: 0 0 0.1em rgba(255,255,255,.35), 0 0 0.45em rgba(255,255,255,.14); }
+/* a canvas of glowing lines for a full-frame background: set --line and --cell; fades out at the edges */
+.sf-gridglow { position: absolute; inset: 0; --line: var(--sf-accent); --cell: 180px; overflow: hidden; }
+.sf-gridglow::before, .sf-gridglow::after { content: ''; position: absolute; inset: 0; background-image: linear-gradient(color-mix(in srgb, var(--line) 80%, transparent) 2px, transparent 2px), linear-gradient(90deg, color-mix(in srgb, var(--line) 80%, transparent) 2px, transparent 2px); background-size: var(--cell) var(--cell); background-position: 50% 50%; mask-image: radial-gradient(95% 70% at 50% 42%, #000 28%, transparent 88%); -webkit-mask-image: radial-gradient(95% 70% at 50% 42%, #000 28%, transparent 88%); }
+.sf-gridglow::before { filter: blur(9px); opacity: .8; }
+/* a product screen for infographics: a dark app window with real detail inside (sf-o-* pieces work in it) */
+.sf-screen { --o-bg: #0f1116; --o-ink: #f3f1ea; --o-soft: #8d8f98; --o-line: rgba(255,255,255,.1); --o-fill: rgba(255,255,255,.06); font-family: var(--sf-sans); color: var(--o-ink); background: linear-gradient(180deg, #151821, #0c0e13); border: 1px solid var(--o-line); border-radius: 0.9em; box-shadow: 0 1px 0 rgba(255,255,255,.08) inset, 0 30px 80px rgba(0,0,0,.55); overflow: hidden; display: flex; flex-direction: column; }
+.sf-screen-bar { display: flex; align-items: center; gap: 0.35em; padding: 0.55em 0.8em; border-bottom: 1px solid var(--o-line); font-size: 0.5em; color: var(--o-soft); font-weight: 600; }
+.sf-screen-bar i { width: 0.7em; height: 0.7em; border-radius: 50%; background: var(--o-fill); }
+.sf-screen-body { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 0.6em; padding: 1em 1.1em 1.2em; }
+.sf-screen-brand { display: flex; align-items: center; gap: 0.35em; font-weight: 600; font-size: 0.9em; }
+.sf-screen-brand svg { width: 1em; height: 1em; color: var(--sf-accent); }
+.sf-screen-h { margin: 0.5em 0 0; font-family: var(--sf-display); font-weight: 500; font-size: 0.86em; letter-spacing: -0.01em; text-align: center; }
+.sf-screen-p { margin: 0; font-size: 0.48em; color: var(--o-soft); text-align: center; }
+.sf-screen-prompt { align-self: stretch; min-height: 3.4em; border-radius: 0.5em; background: var(--o-fill); border: 1px solid var(--o-line); padding: 0.6em 0.7em; font-size: 0.5em; color: var(--o-soft); display: flex; flex-direction: column; justify-content: space-between; gap: 1.4em; }
+.sf-screen-prompt b { color: var(--o-ink); font-weight: 500; }
+.sf-screen-drop { align-self: stretch; border: 1px dashed var(--o-line); border-radius: 0.5em; padding: 0.55em; font-size: 0.42em; color: var(--o-soft); text-align: center; }
+.sf-screen-thumbs { align-self: stretch; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.35em; }
+.sf-screen-thumbs > * { aspect-ratio: 16 / 10; border-radius: 0.3em; background: var(--o-fill) center / cover; border: 1px solid var(--o-line); display: flex; align-items: flex-end; padding: 0.25em; font-size: 0.34em; font-weight: 600; box-sizing: border-box; overflow: hidden; }
+.sf-screen-thumbs > :nth-child(5n+1) { background-image: linear-gradient(160deg, #3b4a3a, #151a14); } .sf-screen-thumbs > :nth-child(5n+2) { background-image: linear-gradient(160deg, #5a4a2c, #1a150d); } .sf-screen-thumbs > :nth-child(5n+3) { background-image: linear-gradient(160deg, #2f3f5c, #0f141d); } .sf-screen-thumbs > :nth-child(5n+4) { background-image: linear-gradient(160deg, #4d4d55, #16161a); } .sf-screen-thumbs > :nth-child(5n) { background-image: linear-gradient(160deg, #5c2f33, #1b0f10); }
+.sf-screen-thumbs > * { box-shadow: 0 0 0 calc(var(--sel, 0) * 3px) var(--sf-accent), 0 0 calc(var(--sel, 0) * 26px) color-mix(in srgb, var(--sf-accent) 60%, transparent); }
+
+/* solid 3D type (sf.extrude) */
+.sf-ex { display: inline-block; font-family: var(--sf-display); font-weight: 800; line-height: 0.95; letter-spacing: -0.03em; white-space: pre; }
+.sf-ex-body { position: relative; display: inline-block; transform-style: preserve-3d; }
+.sf-ex-face { position: relative; display: block; white-space: pre; }
+.sf-ex-l { position: absolute; left: 0; top: 0; white-space: pre; }
+
+/* ---------- footage layers (filled by the app: see the scenes skill) ---------- */
+[data-sf-footage] { position: absolute; inset: 0; overflow: hidden; }
+[data-sf-footage] > .clip { position: absolute; inset: 0; width: 100%; height: 100%; filter: var(--sf-grade, none); }
+/* orbiting type (sf.orbit) */
+.sf-orbit { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform-style: preserve-3d; pointer-events: none; }
+.sf-orbit-spin { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; }
+.sf-orbit-c { position: absolute; left: 0; top: 0; display: block; white-space: pre; transform-style: preserve-3d; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+
+/* ---------- motion objects: interface pieces with a premium finish (cards, buttons, toggles, banners, bubbles) ----------
+   One light surface or one ink surface, a hairline edge, a layered real shadow, one accent. No glass, no gradients,
+   no glow. Sizes are for a 1080-wide frame; set font-size on the object to scale all of it. */
+.sf-o { --o-bg: #fbfaf7; --o-ink: #15140f; --o-soft: #6f6c64; --o-line: rgba(20,18,12,.1); --o-fill: rgba(20,18,12,.06);
+  position: relative; box-sizing: border-box; font-family: var(--sf-sans); font-size: 40px; line-height: 1.2; color: var(--o-ink); background: var(--o-bg);
+  border: 1px solid var(--o-line); box-shadow: 0 1px 0 rgba(255,255,255,.7) inset, 0 2px 4px rgba(0,0,0,.06), 0 14px 28px rgba(0,0,0,.14), 0 44px 80px rgba(0,0,0,.22); }
+.sf-o.dark { --o-bg: #17161a; --o-ink: #f6f3ec; --o-soft: #a09c94; --o-line: rgba(255,255,255,.12); --o-fill: rgba(255,255,255,.08); box-shadow: 0 1px 0 rgba(255,255,255,.1) inset, 0 2px 4px rgba(0,0,0,.2), 0 14px 28px rgba(0,0,0,.3), 0 44px 80px rgba(0,0,0,.4); }
+.sf-o * { box-sizing: border-box; }
+.sf-o-card { border-radius: 0.9em; padding: 0.9em 1em; }
+.sf-o-title { margin: 0; font-weight: 700; font-size: 1em; letter-spacing: -0.02em; color: var(--o-ink); }
+.sf-o-text { margin: 0; font-weight: 500; font-size: 0.78em; color: var(--o-soft); }
+.sf-o-label { margin: 0; font-weight: 600; font-size: 0.58em; letter-spacing: 0.08em; text-transform: uppercase; color: var(--o-soft); }
+.sf-o-big { margin: 0; font-family: var(--sf-display); font-weight: 800; font-size: 2.6em; line-height: 1; letter-spacing: -0.04em; color: var(--o-ink); }
+.sf-o-row { display: flex; align-items: center; gap: 0.6em; }
+.sf-o-col { display: flex; flex-direction: column; gap: 0.18em; min-width: 0; }
+.sf-o-grow { flex: 1; min-width: 0; }
+.sf-o-icon { flex: none; width: 1.7em; height: 1.7em; border-radius: 0.46em; display: grid; place-items: center; background: var(--o-ink); color: var(--o-bg); }
+.sf-o-icon.accent { background: var(--sf-accent); color: #fff; }
+.sf-o-icon svg { width: 0.95em; height: 0.95em; }
+.sf-o-rule { height: 1px; background: var(--o-line); margin: 0.6em 0; }
+/* button: the label sits on a solid pill; sf.press pushes it */
+.sf-o-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.45em; padding: 0.62em 1.25em; border-radius: 999px; font-weight: 700; letter-spacing: -0.01em; background: var(--o-ink); color: var(--o-bg); border-color: transparent; white-space: nowrap; }
+.sf-o-btn.accent { background: var(--sf-accent); color: #fff; }
+.sf-o-btn.ghost { background: var(--o-bg); color: var(--o-ink); border-color: var(--o-line); }
+.sf-o-btn svg { width: 0.9em; height: 0.9em; }
+/* tag */
+.sf-o-tag { display: inline-flex; align-items: center; gap: 0.35em; padding: 0.22em 0.62em; border-radius: 999px; font-size: 0.6em; font-weight: 700; background: var(--o-fill); color: var(--o-ink); box-shadow: none; border: 0; white-space: nowrap; }
+.sf-o-tag.up { background: #dff5e6; color: #0d6b34; } .sf-o-tag.down { background: #fde3e1; color: #a3271c; } .sf-o-tag.accent { background: var(--sf-accent); color: #fff; }
+/* toggle: sf.toggle slides the knob and fills the track */
+.sf-o-toggle { flex: none; width: 1.9em; height: 1.14em; border-radius: 999px; background: var(--o-fill); position: relative; --on: 0; background: color-mix(in srgb, var(--sf-accent) calc(var(--on) * 100%), var(--o-fill)); }
+.sf-o-toggle::after { content: ''; position: absolute; top: 0.1em; left: 0.1em; width: 0.94em; height: 0.94em; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.28); transform: translateX(calc(var(--on) * 0.76em)); }
+/* notification banner, chat bubble, search field */
+.sf-o-banner { border-radius: 0.7em; padding: 0.55em 0.7em; display: flex; align-items: center; gap: 0.55em; }
+.sf-o-bubble { display: inline-block; max-width: 78%; border-radius: 0.75em; padding: 0.5em 0.8em; font-weight: 500; font-size: 52px; }
+.sf-o-bubble.me { background: var(--sf-accent); color: #fff; border-color: transparent; border-bottom-right-radius: 0.2em; align-self: flex-end; }
+.sf-o-bubble.them { border-bottom-left-radius: 0.2em; align-self: flex-start; }
+.sf-o-field { border-radius: 999px; padding: 0.55em 0.9em; display: flex; align-items: center; gap: 0.5em; font-weight: 500; white-space: nowrap; }
+.sf-o-field svg { flex: none; width: 0.9em; height: 0.9em; color: var(--o-soft); }
+/* meter */
+.sf-o-meter { height: 0.26em; border-radius: 999px; background: var(--o-fill); overflow: hidden; }
+.sf-o-meter > i { display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--sf-accent); transform-origin: left center; }
+/* the pointer: sf.cursor moves it and clicks */
+.sf-o-cursor { position: absolute; left: 0; top: 0; width: 64px; height: 64px; pointer-events: none; filter: drop-shadow(0 6px 10px rgba(0,0,0,.35)); }
+.sf-o-ripple { position: absolute; left: 0; top: 0; width: 120px; height: 120px; margin: -60px; border-radius: 50%; border: 5px solid var(--sf-accent); opacity: 0; pointer-events: none; }

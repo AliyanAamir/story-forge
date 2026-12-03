@@ -1,0 +1,22 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #callout-dot { position: absolute; left: 520px; top: 900px; width: 28px; height: 28px; margin: -14px; border-radius: 50%; background: var(--sf-accent); }
+    #callout-line { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+    #callout-label { position: absolute; left: 640px; top: 690px; font-size: 54px; padding: 12px 22px; background: var(--sf-surface); border-radius: 14px; }
+  </style>
+  <div id="root" data-composition-id="Callout" data-width="1080" data-height="1920">
+    <div id="callout-dot"></div>
+    <svg id="callout-line" viewBox="0 0 1080 1920"><path id="callout-path" d="M520 900 L640 760" stroke="var(--sf-accent)" stroke-width="6" fill="none" stroke-linecap="round"/></svg>
+    <div id="callout-label" class="sf-sans" data-sf-text="label">The new button</div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.reveal(tl, '#callout-dot', {at: 0.1, preset: 'pop'});
+      sf.draw(tl, '#callout-path', {at: 0.3, dur: 0.35});
+      sf.reveal(tl, '#callout-label', {at: 0.55, preset: 'scale'});
+      sf.done('Callout', tl);
+    })();
+  </script>
+</template>

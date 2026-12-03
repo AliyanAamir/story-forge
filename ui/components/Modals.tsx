@@ -266,8 +266,69 @@ function ConnectionsTab({run}: {run: <T>(p: Promise<T>) => Promise<T | undefined
           )}
           {!hf?.connected && hf?.error && <p className="conn-note fail conn-pad">{hf.error}</p>}
         </div>
+        <EpidemicRow run={run} />
       </div>
-      <p className="muted small hint">Connecting opens Higgsfield's sign-in in your browser. The sign-in is encrypted in your Keychain.</p>
+      <p className="muted small hint">Higgsfield opens its sign-in in your browser. Epidemic Sound uses an API key. Both are encrypted in your Keychain.</p>
+    </div>
+  );
+}
+
+type EpidemicStatus = {connected: boolean; tools: string[]; error: string | null; checkedAt: number | null; keyHint: string | null};
+
+// Epidemic Sound allows OAuth only for a fixed list of apps, so Storyforge connects with an MCP Server API key.
+function EpidemicRow({run}: {run: <T>(p: Promise<T>) => Promise<T | undefined>}) {
+  const [es, setEs] = useState<EpidemicStatus | null>(null);
+  const [key, setKey] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState('');
+  useEffect(() => {
+    call<EpidemicStatus>('epidemic:status').then(setEs);
+  }, []);
+  const act = async (kind: 'connect' | 'refresh' | 'disconnect') => {
+    setBusy(kind);
+    const r = await run(call<EpidemicStatus>(`epidemic:${kind}`, kind === 'connect' ? key : undefined));
+    if (r) (setEs(r), kind === 'connect' && (setKey(''), setAdding(false), setOpen(true)), kind === 'disconnect' && setOpen(false));
+    setBusy('');
+  };
+  const state = !es?.connected ? 'off' : es.error ? 'error' : 'on';
+  return (
+    <div className={`conn-row ${open || adding ? 'open' : ''}`}>
+      <button className="conn-head" onClick={() => es?.connected && setOpen(!open)} disabled={!es?.connected}>
+        <span className="conn-logo conn-logo-text">ES</span>
+        <span className="conn-text">
+          <span className="conn-name">Epidemic Sound</span>
+          <span className="conn-desc">Licensed music, stems, cut-to-length edits and sound effects on your subscription</span>
+        </span>
+        {state !== 'off' && <span className={`conn-state ${state}`}><i />{state === 'on' ? 'Connected' : 'Needs attention'}</span>}
+        {es?.connected && <Icon name={open ? 'chevronLeft' : 'chevronRight'} size={14} className={`conn-chev ${open ? 'down' : ''}`} />}
+      </button>
+      {!es?.connected && !adding && <button className="primary small conn-connect" onClick={() => setAdding(true)}>Connect</button>}
+      {!es?.connected && adding && (
+        <div className="conn-detail">
+          <p className="conn-note">Create an MCP Server API key on <a onClick={() => call('open:external', 'https://www.epidemicsound.com/account/')}>epidemicsound.com → Account → API keys</a> and paste it here. Downloads need a paid subscription.</p>
+          <div className="row conn-key">
+            <input type="password" placeholder="MCP Server API key" value={key} onChange={(e) => setKey(e.target.value.trim())} onKeyDown={(e) => e.key === 'Enter' && key && act('connect')} />
+            <button className="primary small" disabled={!key || !!busy} onClick={() => act('connect')}>{busy === 'connect' ? 'Checking…' : 'Connect'}</button>
+            <button className="ghost small" onClick={() => (setAdding(false), setKey(''))}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {es?.connected && open && (
+        <div className="conn-detail">
+          <dl className="conn-facts">
+            <dt>Key</dt><dd>{es.keyHint}</dd>
+            <dt>Last checked</dt><dd>{checkedAgo(es.checkedAt) || '–'}</dd>
+          </dl>
+          {es.error && <p className="conn-note fail">{es.error}</p>}
+          <p className="conn-note">The Music Researcher, Soundtrack Finder, Editor, Director and Orchestrator use it for music and sound effects, ahead of the free libraries. Tools: {es.tools.length}.</p>
+          <div className="conn-actions">
+            <button className="ghost small" disabled={!!busy} onClick={() => act('refresh')}>{busy === 'refresh' ? 'Checking…' : 'Check again'}</button>
+            <span className="spacer" />
+            <button className="ghost small danger-text" disabled={!!busy} onClick={() => act('disconnect')}>{busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect'}</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -328,7 +389,7 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
   const needsSecret = mode !== 'local' && !secret && !(hasSecret && mode === savedMode);
   const save = async () => {
     await run(call('auth:set', {mode, secret: secret || undefined}));
-    if (settings) await run(saveSettings({concurrency: settings.concurrency, models: settings.models, slopAuto: settings.slopAuto !== false}));
+    if (settings) await run(saveSettings({concurrency: settings.concurrency, models: settings.models, slopAuto: settings.slopAuto !== false, fablePlan: settings.fablePlan === true}));
     setHasSecret(mode !== 'local' && (secret ? true : hasSecret && mode === savedMode));
     setSavedMode(mode);
     setSecret('');
@@ -421,16 +482,32 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
             {tab === 'agents' && settings && (
               <>
                 <div className="role-list">
-                  {(Object.keys(ROLE_NAME) as Role[]).map((r) => (
-                    <div key={r} className="role-row">
-                      <div className="role-info"><b>{ROLE_NAME[r]}</b><span className="muted small">{ROLE_JOB[r]}</span></div>
-                      <div className="seg model-seg">
-                        {settings.available.map((m) => (
-                          <button key={m} className={settings.models[r] === m ? 'on' : ''} onClick={() => setSettings({...settings, models: {...settings.models, [r]: m}})}>{modelLabel(m)}</button>
-                        ))}
+                  {(Object.keys(ROLE_NAME) as Role[]).map((r) => {
+                    const rec = settings.recommended?.[r];
+                    const fableOff = settings.models[r]?.includes('fable') && !settings.fablePlan;
+                    return (
+                      <div key={r} className="role-row">
+                        <div className="role-info">
+                          <b>{ROLE_NAME[r]}</b>
+                          <span className="muted small">{ROLE_JOB[r]}</span>
+                          {rec && <span className="muted small role-why" title={rec.why}>Best: {modelLabel(rec.model)}. {rec.why}</span>}
+                          {fableOff && <span className="small role-why warn">Runs on Opus until your plan includes Fable.</span>}
+                        </div>
+                        <div className="seg model-seg">
+                          {settings.available.map((m) => (
+                            <button key={m} className={`${settings.models[r] === m ? 'on' : ''} ${rec?.model === m ? 'rec' : ''}`} title={rec?.model === m ? 'Recommended for this job' : undefined} onClick={() => setSettings({...settings, models: {...settings.models, [r]: m}})}>{modelLabel(m)}</button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
+                </div>
+                <div className="row model-actions">
+                  <button className="ghost small" disabled={!settings.recommended || (Object.keys(ROLE_NAME) as Role[]).every((r) => settings.models[r] === settings.recommended?.[r]?.model)} onClick={() => setSettings({...settings, models: Object.fromEntries((Object.keys(ROLE_NAME) as Role[]).map((r) => [r, settings.recommended?.[r]?.model ?? settings.models[r]])) as Record<Role, string>})}>Use recommended models</button>
+                </div>
+                <div className="role-row parallel">
+                  <div className="role-info"><b>My plan includes Fable</b><span className="muted small">Fable 5.2 is the most capable model but needs usage credits on Pro and Max. Off: jobs set to Fable run on Opus 5.5.</span></div>
+                  <input type="checkbox" checked={settings.fablePlan === true} onChange={(e) => setSettings({...settings, fablePlan: e.target.checked})} />
                 </div>
                 <div className="role-row parallel">
                   <div className="role-info"><b>Parallel agents</b><span className="muted small">More agents finish sooner but use your limits faster.</span></div>
@@ -444,7 +521,7 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
                   <div className="role-info"><b>Slop Killer after every job</b><span className="muted small">Free code checks after each agent run; the agent looks and fixes when they find slop, and after every full video.</span></div>
                   <input type="checkbox" checked={settings.slopAuto !== false} onChange={(e) => setSettings({...settings, slopAuto: e.target.checked})} />
                 </div>
-                <p className="muted small hint">Any model can do any job. Opus gives the best results; Sonnet and Haiku are faster and use less of your plan. Fable needs usage credits on Pro and Max plans: if your plan can't run it, agents switch to Opus on their own.</p>
+                <p className="muted small hint">Any model can do any job. The dotted model is the one recommended for that job: Opus where taste and code quality decide the result, Sonnet for everyday tool work and checks, Haiku for short jobs such as picking presets, connection checks and text help. Sonnet and Haiku are faster and use less of your plan.</p>
               </>
             )}
 
@@ -617,7 +694,7 @@ export function HistoryModal({onClose, onRestore}: {history?: Commit[]; onClose:
   );
 }
 
-export type ExportOpts = {format: string; scale: number; quality: string};
+export type ExportOpts = {format: string; scale: number; quality: string; motionBlur?: boolean};
 type Formats = {formats: Record<string, {label: string; note: string; audio: boolean; quality: boolean}>; scales: number[]};
 
 // Format, resolution and quality for an export; the choice is remembered for next time.
@@ -651,7 +728,7 @@ export function ExportModal({width, height, frames = 0, fps = 30, onClose, onExp
     ['Video', 'video', Object.entries(info.formats).filter(([, x]) => !x.audio)],
     ['Audio only', 'audio', Object.entries(info.formats).filter(([, x]) => x.audio)],
   ];
-  const summary = [f.label, !f.audio && `${even(width * opts.scale)} × ${even(height * opts.scale)}`, f.quality && qualityName(opts.quality), frames > 0 && length].filter(Boolean);
+  const summary = [f.label, !f.audio && `${even(width * opts.scale)} × ${even(height * opts.scale)}`, f.quality && qualityName(opts.quality), !f.audio && opts.motionBlur && 'motion blur', frames > 0 && length].filter(Boolean);
 
   return (
     <div className="modal" onClick={onClose}>
@@ -705,6 +782,18 @@ export function ExportModal({width, height, frames = 0, fps = 30, onClose, onExp
               </div>
             </section>
           )}
+          {!f.audio && (
+            <section className="export-sec">
+              <h4>Motion blur</h4>
+              <div className="seg size-seg">
+                {[false, true].map((on) => (
+                  <button key={String(on)} className={!!opts.motionBlur === on ? 'on' : ''} onClick={() => setOpts({...opts, motionBlur: on})}>
+                    <b>{on ? 'Cinematic' : 'Off'}</b><span>{on ? 'Real blur on fast moves, like a camera shutter. Takes several times longer.' : 'Every frame sharp. Fastest.'}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
 
         <div className="settings-foot export-foot">
@@ -715,6 +804,42 @@ export function ExportModal({width, height, frames = 0, fps = 30, onClose, onExp
           <span className="spacer" />
           <button className="ghost" onClick={onClose}>Cancel</button>
           <button className="primary" onClick={go}><Icon name="download" /> Export</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Leaving a project while agents or jobs are working: say what will stop, make staying the easy choice.
+export function LeaveDialog({agents, jobs, onStay, onLeave}: {agents: {name: string; color: string; role: string; status: string; focus?: string | null}[]; jobs: {label: string}[]; onStay: () => void; onLeave: () => Promise<void> | void}) {
+  const [stopping, setStopping] = useState(false);
+  const stay = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    stay.current?.focus();
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onStay();
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  const n = agents.length + jobs.length;
+  return (
+    <div className="modal leave-modal" onClick={onStay} role="alertdialog" aria-modal="true" aria-labelledby="leave-title">
+      <div className="modal-body leave-body" onClick={(e) => e.stopPropagation()}>
+        <div className="leave-icon"><Icon name="stop" size={20} /></div>
+        <h2 id="leave-title">Your team is still working</h2>
+        <p className="muted">Going back to all projects stops {n === 1 ? 'it' : `all ${n}`} and loses the work in progress. Anything already on the timeline stays.</p>
+        <ul className="leave-list">
+          {agents.slice(0, 6).map((a, i) => (
+            <li key={`a${i}`}><i className="leave-dot" style={{background: a.color}} /><b>{a.name}</b><span className="muted ellipsis">{a.focus ?? 'working…'}</span></li>
+          ))}
+          {jobs.slice(0, 4).map((j, i) => (
+            <li key={`j${i}`}><i className="leave-dot job" /><b>{j.label}</b><span className="muted">in the queue</span></li>
+          ))}
+          {n > 10 && <li className="muted">and {n - 10} more</li>}
+        </ul>
+        <div className="row leave-actions">
+          <button className="ghost danger" disabled={stopping} onClick={async () => (setStopping(true), await onLeave())}>{stopping ? <><i className="spin" /> Stopping…</> : 'Stop everything and leave'}</button>
+          <span className="spacer" />
+          <button ref={stay} className="primary" onClick={onStay}>Keep working</button>
         </div>
       </div>
     </div>

@@ -1,0 +1,27 @@
+<template>
+  <!-- A call to action as a real object: a search field types the question, the pointer travels to the button and
+       presses it, the button answers with a ring. Transparent: sits over footage, in the lower third. -->
+  <style>
+    #root { position: absolute; inset: 0; }
+    #objectbutton-field { position: absolute; left: 8%; right: 8%; bottom: 31%; font-size: 46px; }
+    #objectbutton-btn { position: absolute; left: 50%; bottom: 21%; font-size: 52px; margin-left: -230px; width: 460px; }
+  </style>
+  <div id="root" data-composition-id="ObjectButton" data-width="1080" data-height="1920">
+    <div id="objectbutton-field" class="sf-o sf-o-field"><span data-sf-icon="search"></span><span id="objectbutton-q" data-sf-text="query">who checks the AI code?</span></div>
+    <div id="objectbutton-btn" class="sf-o sf-o-btn accent"><span data-sf-text="label">Get the audit</span></div>
+    <div id="objectbutton-ptr" class="sf-o-cursor"></div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.icons();
+      sf.place(tl, '#objectbutton-field', {at: 0.05, from: 'bottom', float: 0, out: 2.6});
+      sf.typeOn(tl, '#objectbutton-q', {at: 0.3, cps: 30});
+      sf.place(tl, '#objectbutton-btn', {at: 0.9, from: 'pop', float: 0, out: 2.65});
+      sf.cursor(tl, '#objectbutton-ptr', {at: 1.15, from: [980, 1750], to: [690, 1470], dur: 0.6, out: 2.5});
+      sf.press(tl, '#objectbutton-btn', {at: 1.8});
+      tl.set({}, {}, 2.9);
+      sf.done('ObjectButton', tl);
+    })();
+  </script>
+</template>

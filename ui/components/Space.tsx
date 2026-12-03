@@ -12,13 +12,14 @@ type Run = <T>(p: Promise<T>) => Promise<T | undefined>;
 type Toast = (t: string, k?: 'error' | 'info') => void;
 type Export = {project: string; name: string; path: string; modified: number; size: number; seconds: number; width?: number; height?: number; thumb: string | null};
 type Link = {id: string; url: string; platform: string; note: string; createdAt: number; refId: string | null};
-export type SpaceTab = 'videos' | 'inspiration' | 'libraries' | 'fonts' | 'skills' | 'agents' | 'actions';
+export type SpaceTab = 'videos' | 'inspiration' | 'taste' | 'libraries' | 'fonts' | 'skills' | 'agents' | 'actions';
 type Action = {at: number; project: string | null; agent: string; agentId?: string; role: string; kind: string; detail?: string; parent?: string; cost?: number};
 
 // Sections are plain and quiet like the rest of the app; colour and characters belong to the agents.
 const TABS: {id: SpaceTab; label: string; icon: IconName; blurb: string}[] = [
   {id: 'videos', label: 'Videos', icon: 'film', blurb: 'Everything you exported'},
   {id: 'inspiration', label: 'Inspiration', icon: 'sparkles', blurb: 'Saved reels and found styles'},
+  {id: 'taste', label: 'Taste Base', icon: 'chart', blurb: 'Top-tier reels studied into story and craft cards'},
   {id: 'libraries', label: 'Libraries', icon: 'layers', blurb: 'Presets and prompt packs'},
   {id: 'fonts', label: 'Fonts', icon: 'type', blurb: 'Type agents can use, and your own'},
   {id: 'skills', label: 'Skills', icon: 'list', blurb: 'Playbooks agents read'},
@@ -32,6 +33,7 @@ const day = (t: number) => new Date(t).toLocaleDateString(undefined, {month: 'sh
 const DESC: Record<SpaceTab, string> = {
   videos: 'Every video, GIF and audio file you exported, from all projects.',
   inspiration: 'Reels you saved and the styles Scout turned them into.',
+  taste: 'Reels you rate as top-tier, studied into story and craft cards. The Director plans from them and aims for their numbers.',
   libraries: 'Motion prompts agents can build from: presets, prompt-motion and your own styles.',
   fonts: 'Every font agents can use, grouped by mood. Add your own font files and agents can use them too.',
   skills: 'Expert playbooks agents read when a task calls for one.',
@@ -64,6 +66,7 @@ export function Space({tab, setTab, run, toast}: {tab: SpaceTab; setTab: (t: Spa
       <div className="sp-body" key={tab}>
         {tab === 'videos' && <Videos run={run} />}
         {tab === 'inspiration' && <Inspiration run={run} toast={toast} />}
+        {tab === 'taste' && <Taste run={run} toast={toast} />}
         {tab === 'libraries' && <Libraries run={run} toast={toast} />}
         {tab === 'fonts' && <Fonts run={run} toast={toast} />}
         {tab === 'skills' && <Skills run={run} toast={toast} />}
@@ -207,6 +210,485 @@ function Inspiration({run, toast}: {run: Run; toast: Toast}) {
       </div>
       <p className="muted tiny">Links are downloaded with yt-dlp when it is installed (brew install yt-dlp); otherwise save the video and use "Video file". Scout captures the style, never the content.</p>
     </>
+  );
+}
+
+type Beat = {name: string; at: number; line: string; visual: string; intent: string};
+type StyleCard = {
+  id: string; type: 'image'; kind: string; title: string; summary: string; tags: string[]; tier: 'S' | 'A' | 'B' | null; addedAt: number; poster: string | null; note?: string | null;
+  fonts: {role: string; looksLike: string; closest: string[]}[]; treatment: string; effect: string; palette: string[]; recipe: string[]; useFor: string; avoid: string;
+};
+type PastedImage = {name: string; type: string; base64: string};
+const readImage = (f: File) => new Promise<PastedImage>((ok, bad) => {
+  const r = new FileReader();
+  r.onload = () => ok({name: f.name || 'Pasted image', type: f.type, base64: String(r.result).split(',')[1] ?? ''});
+  r.onerror = () => bad(r.error);
+  r.readAsDataURL(f);
+});
+type TasteCard = {
+  id: string; title: string; url: string | null; tier: 'S' | 'A' | 'B' | null; tierGuess?: 'S' | 'A' | 'B'; niche: string; summary: string; addedAt: number; poster: string | null; creator?: string | null;
+  story?: {archetype: string; premise: string; hook: {type: string; line: string; at: number; mode: string; visual: string}; beats: Beat[]; loops: {question: string; opensAt: number; closesAt: number | null}[]; payoff: {what: string; at: number; pictureAndSoundPeak: boolean}; emotion: {at: number; intensity: number; feeling: string}[]; ending: string; density: string};
+  craft?: {techniques: string[]; typography: string; motion: string; color: string; palette: string[]; sound: {music: string; sfx: string; voice: string}};
+  links?: {beat: string; at: number; technique: string; sound: string}[];
+  measured?: {duration: number; cuts: number; avgShot: number; hookFirstCut: number | null; onBeatPct: number | null; bpm: number | null; drops: number[]; wordsPerSec: number};
+  script?: {at: number; text: string}[]; whyItWorks: string;
+};
+type Targets = {niche: string; reels: number; duration: number | null; avgShot: number | null; hookFirstCut: number | null; hookAt: number | null; onBeatPct: number | null; wordsPerSec: number | null; beatsPer10s: number | null; payoffPosition: number | null; archetypes: Record<string, number>[]; hooks: Record<string, number>[]; endings: Record<string, number>[]; techniques: Record<string, number>[]};
+type TasteEvent = {type: 'start' | 'step' | 'done' | 'error' | 'finished'; url?: string; index?: number; total?: number; text?: string; title?: string; studied?: string[]; skipped?: number; failed?: {url: string; error: string}[]};
+const BROWSERS = ['', 'chrome', 'safari', 'arc', 'brave', 'firefox', 'edge'];
+const pairs = (l: Record<string, number>[] = [], n = 5) => l.slice(0, n).map((o) => Object.entries(o)[0]);
+const tierOf = (c: TasteCard) => c.tier ?? c.tierGuess ?? null;
+const BEAT_HUE: Record<string, string> = {hook: '#ff6b6b', setup: '#8ea0b8', escalation: '#ffa94d', turn: '#ffd43b', payoff: '#51cf66', cta: '#74c0fc', loop: '#b197fc'};
+const secs = (n?: number | null) => (n == null ? '–' : `${n}s`);
+
+// The Taste Base: reels the user rates as top tier, each studied into a story + craft card the Director plans from.
+function Taste({run, toast}: {run: Run; toast: Toast}) {
+  const [all, setAll] = useState<(TasteCard | StyleCard)[]>([]);
+  const cards = useMemo(() => all.filter((c): c is TasteCard => (c as StyleCard).type !== 'image'), [all]);
+  const styles = useMemo(() => all.filter((c): c is StyleCard => (c as StyleCard).type === 'image'), [all]);
+  const [view, setView] = useState<'reels' | 'styles'>('reels');
+  const [kind, setKind] = useState('');
+  const [failed, setFailed] = useState<{url: string; error: string}[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState<{url?: string; index?: number; total?: number; step?: string} | null>(null);
+  const [niche, setNiche] = useState('');
+  const [arch, setArch] = useState('');
+  const [q, setQ] = useState('');
+  const [targets, setTargets] = useState<Targets | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const load = () => {
+    call<(TasteCard | StyleCard)[]>('taste:list').then(setAll);
+    call<{url: string; error: string}[]>('taste:failed').then(setFailed);
+  };
+  useEffect(load, []);
+  useEffect(() => void call<Targets>('taste:targets', niche || undefined).then(setTargets, () => {}), [niche, cards.length]);
+  useEffect(() => on('taste', (e: TasteEvent) => {
+    if (e.type === 'start') setBusy({url: e.url, index: e.index, total: e.total, step: 'Starting'});
+    else if (e.type === 'step') setBusy((b) => ({...b, step: e.text}));
+    else if (e.type === 'done') load();
+    else if (e.type === 'finished') (setBusy(null), load(), toast(`Taste Base: ${e.studied?.length ?? 0} studied, ${e.skipped ?? 0} already there, ${e.failed?.length ?? 0} failed`, 'info'));
+    else if (e.type === 'error' && !e.url) (setBusy(null), toast(e.text ?? 'Failed', 'error'));
+  }), []);
+  const niches = useMemo(() => [...new Set(cards.map((c) => c.niche).filter(Boolean))].sort(), [cards]);
+  const archetypes = useMemo(() => [...new Set(cards.map((c) => c.story?.archetype).filter(Boolean) as string[])].sort(), [cards]);
+  const shown = cards.filter((c) => (!niche || c.niche === niche) && (!arch || c.story?.archetype === arch) && (!q || `${c.title} ${c.summary} ${c.story?.hook.line} ${c.craft?.techniques.join(' ')}`.toLowerCase().includes(q.toLowerCase())));
+  const idx = shown.findIndex((c) => c.id === open);
+  const kinds = useMemo(() => [...new Set(styles.map((c) => c.kind))].sort(), [styles]);
+  const shownStyles = styles.filter((c) => (!kind || c.kind === kind) && (!q || `${c.title} ${c.summary} ${c.tags.join(' ')} ${c.fonts.map((f) => `${f.looksLike} ${f.closest.join(' ')}`).join(' ')}`.toLowerCase().includes(q.toLowerCase())));
+  const sidx = shownStyles.findIndex((c) => c.id === open);
+  const setTier = async (id: string, t: string | null) => {
+    if (await run(call('taste:tier', {id, tier: t}))) load();
+  };
+  const remove = async (id: string) => {
+    if (!confirm('Remove this from the Taste Base?')) return;
+    await run(call('taste:remove', id));
+    setOpen(null);
+    load();
+  };
+  return (
+    <div className="tb">
+      <section className="tb-hero">
+        <div className="tb-hero-copy">
+          <span className="tb-kicker">Your taste, measured</span>
+          <h3>{cards.length ? <>{cards.length} reel{cards.length === 1 ? '' : 's'} the Director plans from</> : 'Teach the Director what top tier looks like'}</h3>
+          <p className="muted">Every reel becomes a story and craft card. The Story Architect borrows from them, and the Critic scores each render against their numbers.</p>
+        </div>
+        <div className="tb-hero-actions">
+          <button className="primary" onClick={() => setAdding(true)} disabled={!!busy}><Icon name="plus" /> Add references</button>
+        </div>
+        {busy && (
+          <div className="tb-progress">
+            <div className="tb-bar"><i style={{width: `${busy.total ? (((busy.index ?? 0) + 0.5) / busy.total) * 100 : 8}%`}} /></div>
+            <div className="row">
+              <i className="spin" />
+              <span className="ellipsis">{busy.total ? <b>{(busy.index ?? 0) + 1} of {busy.total}</b> : null} {busy.step}{busy.url ? ` · ${busy.url.replace(/^https?:\/\/(www\.)?/, '')}` : ''}</span>
+              <span className="spacer" />
+              <button className="ghost small" onClick={() => call('taste:stop')}><Icon name="stop" size={12} /> Stop</button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {all.length > 0 && (
+        <div className="tb-seg tb-view" role="tablist">
+          <button role="tab" aria-selected={view === 'reels'} className={view === 'reels' ? 'on' : ''} onClick={() => setView('reels')}>Reels {cards.length}</button>
+          <button role="tab" aria-selected={view === 'styles'} className={view === 'styles' ? 'on' : ''} onClick={() => setView('styles')}>Style references {styles.length}</button>
+        </div>
+      )}
+
+      {view === 'reels' && targets && targets.reels > 0 && (
+        <section className="tb-profile">
+          <div className="tb-metrics">
+            {[
+              ['Hook lands', secs(targets.hookAt), 'first words or image that stop the scroll'],
+              ['Avg shot', secs(targets.avgShot), 'time between cuts'],
+              ['Cuts on beat', targets.onBeatPct != null ? `${targets.onBeatPct}%` : '–', 'cuts that land on the music'],
+              ['Payoff at', targets.payoffPosition != null ? `${Math.round(targets.payoffPosition * 100)}%` : '–', 'of the length'],
+              ['Beats / 10s', targets.beatsPer10s ?? '–', 'story beats'],
+              ['Length', secs(targets.duration), 'median'],
+            ].map(([k, v, hint]) => (
+              <div key={k as string} className="tb-metric" title={hint as string}><b>{v}</b><em>{k}</em></div>
+            ))}
+          </div>
+          <div className="tb-mix">
+            {([['Story', targets.archetypes], ['Hook', targets.hooks], ['Technique', targets.techniques]] as [string, Record<string, number>[]][]).map(([label, list]) => (
+              <div key={label} className="tb-mix-row">
+                <span className="tb-mix-label">{label}</span>
+                <div className="tb-mix-bars">
+                  {pairs(list, label === 'Technique' ? 6 : 4).map(([k, v]) => (
+                    <span key={k} className="tb-mix-bar" title={`${k}: ${v}% of top reels`}><i style={{width: `${Math.max(6, v)}%`}} /><em>{k}</em><b>{v}%</b></span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {view === 'styles' && styles.length > 0 && (
+        <div className="tb-filters">
+          <div className="sp-chips">
+            <button className={!kind ? 'on' : ''} onClick={() => setKind('')}>All <em>{styles.length}</em></button>
+            {kinds.map((k) => <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{k} <em>{styles.filter((c) => c.kind === k).length}</em></button>)}
+          </div>
+          <span className="spacer" />
+          <label className="tb-search"><Icon name="search" size={13} /><input placeholder="Search fonts, effects…" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        </div>
+      )}
+      {view === 'reels' && cards.length > 0 && (
+        <div className="tb-filters">
+          <div className="sp-chips">
+            <button className={!niche ? 'on' : ''} onClick={() => setNiche('')}>All <em>{cards.length}</em></button>
+            {niches.map((n) => <button key={n} className={niche === n ? 'on' : ''} onClick={() => setNiche(n)}>{n} <em>{cards.filter((c) => c.niche === n).length}</em></button>)}
+          </div>
+          <span className="spacer" />
+          <select value={arch} onChange={(e) => setArch(e.target.value)} className="tb-select">
+            <option value="">Every story type</option>
+            {archetypes.map((a) => <option key={a} value={a}>{a}</option>)}
+          </select>
+          <label className="tb-search"><Icon name="search" size={13} /><input placeholder="Search hooks, techniques…" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        </div>
+      )}
+
+      {view === 'styles' && !styles.length && !busy && <Empty icon="image" title="No style references yet" text="Add screenshots of a font, a text treatment or an effect you want. Each becomes a card with a recipe, and the agents see the image itself." />}
+      {view === 'styles' && (
+        <div className="tb-styles">
+          {shownStyles.map((c) => (
+            <button key={c.id} className="tb-style" onClick={() => setOpen(c.id)}>
+              {c.poster && <img src={c.poster} alt={c.title} loading="lazy" />}
+              <div className="tb-style-body">
+                <b>{c.title}</b>
+                <div className="tb-meta"><span className="tb-chip">{c.kind}</span>{c.fonts[0] && <span className="tb-chip ghost">{c.fonts[0].closest[0]}</span>}</div>
+                <div className="tb-swatches">{c.palette.map((p) => <i key={p} style={{background: p}} title={p} />)}</div>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+      {view === 'reels' && !cards.length && !busy && <Empty icon="chart" title="No reels yet" text="Paste the reels you think are top tier, or import your Instagram saved posts. Each takes about two minutes to study." />}
+      {view === 'reels' && <div className="tb-grid">
+        {shown.map((c) => {
+          const t = tierOf(c);
+          return (
+            <button key={c.id} className="tb-card" onClick={() => setOpen(c.id)}>
+              <div className="tb-poster" style={c.poster ? {backgroundImage: `url("${c.poster}")`} : undefined}>
+                {t && <span className={`tb-tier tier-${t} ${c.tier ? '' : 'guess'}`} title={c.tier ? `You rated it ${t}` : `The analyst guessed ${t}`}>{t}</span>}
+                {c.measured && <span className="tb-dur">{Math.round(c.measured.duration)}s</span>}
+                <div className="tb-shade">
+                  <b>{c.title}</b>
+                  {c.story?.hook.line && <p>“{c.story.hook.line.replace(/^\(|\)$/g, '')}”</p>}
+                </div>
+              </div>
+              <div className="tb-meta">
+                <span className="tb-chip">{c.story?.archetype}</span>
+                <span className="tb-chip ghost">{c.niche}</span>
+                {c.measured && <span className="tb-mono">{c.measured.avgShot}s shots</span>}
+              </div>
+            </button>
+          );
+        })}
+      </div>}
+
+      {failed.length > 0 && (
+        <details className="taste-failed">
+          <summary className="muted small">{failed.length} reel{failed.length === 1 ? '' : 's'} could not be studied</summary>
+          {failed.slice(0, 50).map((f) => <p key={f.url} className="tiny"><a onClick={() => call('open:external', f.url)}>{f.url.replace(/^https?:\/\/(www\.)?/, '')}</a> <span className="muted">{f.error}</span></p>)}
+        </details>
+      )}
+
+      {adding && <AddReels busy={!!busy} failed={failed} run={run} onClose={() => setAdding(false)} start={view} onQueued={(n, what) => (setBusy({step: `Queued ${n} ${what}${n === 1 ? '' : 's'}`}), setView(what === 'image' ? 'styles' : 'reels'), setAdding(false))} />}
+      {view === 'styles' && sidx >= 0 && (
+        <StyleModal
+          card={shownStyles[sidx]}
+          onClose={() => setOpen(null)}
+          onPrev={sidx > 0 ? () => setOpen(shownStyles[sidx - 1].id) : undefined}
+          onNext={sidx < shownStyles.length - 1 ? () => setOpen(shownStyles[sidx + 1].id) : undefined}
+          onTier={(t) => setTier(shownStyles[sidx].id, t)}
+          onRemove={() => remove(shownStyles[sidx].id)}
+        />
+      )}
+      {view === 'reels' && open && idx >= 0 && (
+        <ReelModal
+          card={shown[idx]}
+          onClose={() => setOpen(null)}
+          onPrev={idx > 0 ? () => setOpen(shown[idx - 1].id) : undefined}
+          onNext={idx < shown.length - 1 ? () => setOpen(shown[idx + 1].id) : undefined}
+          onTier={(t) => setTier(shown[idx].id, t)}
+          onRemove={() => remove(shown[idx].id)}
+        />
+      )}
+    </div>
+  );
+}
+
+function AddReels({busy, failed, run, start, onClose, onQueued}: {busy: boolean; failed: {url: string}[]; run: Run; start: 'reels' | 'styles'; onClose: () => void; onQueued: (n: number, what: 'reel' | 'image') => void}) {
+  const [what, setWhat] = useState(start);
+  const [images, setImages] = useState<PastedImage[]>([]);
+  const [note, setNote] = useState('');
+  const [hot, setHot] = useState(false);
+  const take = async (files: File[]) => {
+    const imgs = files.filter((f) => f.type.startsWith('image/'));
+    if (!imgs.length) return;
+    const read = await Promise.all(imgs.map(readImage));
+    setImages((x) => [...x, ...read].slice(0, 40));
+  };
+  const goImages = async (opts: {data?: PastedImage[]; pick?: boolean}) => {
+    const r = await run(call<{queued: number} | null>('taste:add-images', {...opts, tier: tier || null, note: note.trim() || undefined}));
+    if (r) onQueued(r.queued, 'image');
+  };
+  const [text, setText] = useState('');
+  const [tier, setTier] = useState<'' | 'S' | 'A' | 'B'>('S');
+  const [cookies, setCookies] = useState('');
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, []);
+  const links = (text.match(/https?:\/\/\S+/g) ?? []).length;
+  const go = async (opts: {text?: string; pick?: boolean}) => {
+    const r = await run(call<{queued: number} | null>('taste:ingest', {...opts, tier: tier || null, cookies: cookies || null}));
+    if (r) onQueued(r.queued, 'reel');
+  };
+  return (
+    <div className="modal" onClick={onClose}>
+      <div className="modal-body tb-add" onClick={(e) => e.stopPropagation()} onPaste={(e) => {
+        const files = [...e.clipboardData.files];
+        if (files.some((f) => f.type.startsWith('image/'))) (e.preventDefault(), setWhat('styles'), take(files));
+      }}>
+        <div className="row"><h2>Add references</h2><span className="spacer" /><button className="icon" onClick={onClose} title="Close"><Icon name="x" /></button></div>
+        <div className="tb-seg"><button className={what === 'reels' ? 'on' : ''} onClick={() => setWhat('reels')}>Reels</button><button className={what === 'styles' ? 'on' : ''} onClick={() => setWhat('styles')}>Style images</button></div>
+        {what === 'styles' ? <>
+          <p className="muted small">Screenshots of a font, a text style, an effect or a colour look. Each is read into a card with the closest fonts, the palette and a rebuild recipe, and agents see the image.</p>
+          <div className={`tb-drop ${hot ? 'hot' : ''}`} tabIndex={0} onDragOver={(e) => (e.preventDefault(), e.stopPropagation(), setHot(true))} onDragLeave={() => setHot(false)} onDrop={(e) => (e.preventDefault(), e.stopPropagation(), setHot(false), take([...e.dataTransfer.files]))}>
+            {images.length ? <div className="tb-drop-grid">{images.map((im, i) => <figure key={i}><img src={`data:${im.type};base64,${im.base64}`} alt={im.name} /><button onClick={() => setImages(images.filter((_, j) => j !== i))} title="Remove"><Icon name="x" size={10} /></button></figure>)}</div> : <><Icon name="image" size={22} /><b>Paste (⌘V) or drop images here</b></>}
+          </div>
+          <input className="tb-note" placeholder="Optional: what to take from them, e.g. the chrome text on the hook word" value={note} onChange={(e) => setNote(e.target.value)} />
+          <div className="tb-add-opts"><label><span>Rate them</span><div className="tb-seg">{(['S', 'A', 'B', ''] as const).map((t) => <button key={t || 'none'} className={tier === t ? 'on' : ''} onClick={() => setTier(t)}>{t || 'None'}</button>)}</div></label></div>
+          <div className="row tb-add-actions">
+            <button className="ghost" disabled={busy} onClick={() => goImages({pick: true})}><Icon name="upload" /> Choose files…</button>
+            <span className="spacer" />
+            <button className="primary" disabled={!images.length || busy} onClick={() => goImages({data: images})}><Icon name="sparkles" /> Study {images.length || ''} image{images.length === 1 ? '' : 's'}</button>
+          </div>
+        </> : <>
+        <p className="muted small">Paste links from Instagram, TikTok or YouTube Shorts. Each reel is downloaded, measured, transcribed and read into a story card; only the card and one still are kept.</p>
+        <textarea autoFocus rows={7} placeholder={'https://www.instagram.com/reel/…\nhttps://www.instagram.com/reel/…'} value={text} onChange={(e) => setText(e.target.value)} />
+        <div className="tb-add-opts">
+          <label><span>Rate them</span>
+            <div className="tb-seg">{(['S', 'A', 'B', ''] as const).map((t) => <button key={t || 'auto'} className={tier === t ? 'on' : ''} onClick={() => setTier(t)}>{t || 'Auto'}</button>)}</div>
+          </label>
+          <label title="Instagram blocks some downloads without a login: read it from your own browser"><span>Instagram login from</span>
+            <select value={cookies} onChange={(e) => setCookies(e.target.value)}>{BROWSERS.map((b) => <option key={b} value={b}>{b || 'none (try without)'}</option>)}</select>
+          </label>
+        </div>
+        <div className="row tb-add-actions">
+          <button className="ghost" disabled={busy} onClick={() => go({pick: true})} title="Instagram: Settings → Your activity → Download your information (JSON), then pick saved_posts.json"><Icon name="upload" /> Instagram export…</button>
+          {failed.length > 0 && <button className="ghost" disabled={busy} onClick={() => go({text: failed.map((f) => f.url).join('\n')})}><Icon name="retry" size={13} /> Retry {failed.length} failed</button>}
+          <span className="spacer" />
+          <button className="primary" disabled={!links || busy} onClick={() => go({text})}><Icon name="sparkles" /> Study {links || ''} reel{links === 1 ? '' : 's'}</button>
+        </div>
+        </>}
+      </div>
+    </div>
+  );
+}
+
+function StyleModal({card: c, onClose, onPrev, onNext, onTier, onRemove}: {card: StyleCard; onClose: () => void; onPrev?: () => void; onNext?: () => void; onTier: (t: string | null) => void; onRemove: () => void}) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      else if (e.key === 'ArrowLeft' && onPrev) onPrev();
+      else if (e.key === 'ArrowRight' && onNext) onNext();
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onPrev, onNext, onClose]);
+  return (
+    <div className="modal tb-modal-wrap" onClick={onClose}>
+      {onPrev && <button className="tb-nav prev" onClick={(e) => (e.stopPropagation(), onPrev())} title="Previous (←)"><Icon name="chevronLeft" /></button>}
+      <div className="tb-modal style" onClick={(e) => e.stopPropagation()}>
+        <div className="tb-style-media">{c.poster && <img src={c.poster} alt={c.title} />}</div>
+        <div className="tb-modal-body">
+          <header className="tb-modal-head">
+            <div><div className="tb-meta"><span className="tb-chip">{c.kind}</span></div><h2>{c.title}</h2><p className="muted">{c.summary}</p></div>
+            <button className="icon" onClick={onClose} title="Close (Esc)"><Icon name="x" /></button>
+          </header>
+          <div className="tb-rate"><span className="muted small">Your rating</span><div className="tb-seg">{(['S', 'A', 'B'] as const).map((x) => <button key={x} className={c.tier === x ? 'on' : ''} onClick={() => onTier(c.tier === x ? null : x)}>{x}</button>)}</div></div>
+          {c.fonts.length > 0 && <section className="tb-sec"><h4>Fonts</h4>{c.fonts.map((f, i) => <p key={i} className="small"><b>{f.role}</b> <span className="muted">{f.looksLike}</span><br />{f.closest.map((x) => <span key={x} className="trait" style={{fontFamily: x}}>{x}</span>)}</p>)}</section>}
+          <section className="tb-sec"><h4>Look</h4><dl className="tb-dl"><dt>Text</dt><dd>{c.treatment}</dd><dt>Effect</dt><dd>{c.effect}</dd><dt>Use for</dt><dd>{c.useFor}</dd><dt>Avoid</dt><dd>{c.avoid}</dd></dl><div className="tb-swatches big">{c.palette.map((p) => <span key={p}><i style={{background: p}} />{p}</span>)}</div></section>
+          <section className="tb-sec"><h4>How to rebuild it</h4><ol className="tb-recipe">{c.recipe.map((r, i) => <li key={i}>{r}</li>)}</ol></section>
+          {c.note && <p className="small"><span className="muted">Your note</span> {c.note}</p>}
+          <footer className="row tb-modal-foot"><span className="spacer" /><button className="ghost small danger" onClick={onRemove}><Icon name="trash" size={13} /> Remove</button></footer>
+        </div>
+      </div>
+      {onNext && <button className="tb-nav next" onClick={(e) => (e.stopPropagation(), onNext())} title="Next (→)"><Icon name="chevronRight" /></button>}
+    </div>
+  );
+}
+
+function ReelModal({card: c, onClose, onPrev, onNext, onTier, onRemove}: {card: TasteCard; onClose: () => void; onPrev?: () => void; onNext?: () => void; onTier: (t: string | null) => void; onRemove: () => void}) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      else if (e.key === 'ArrowLeft' && onPrev) onPrev();
+      else if (e.key === 'ArrowRight' && onNext) onNext();
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onPrev, onNext]);
+  const [frames, setFrames] = useState<{at: number; label: string; src: string}[]>([]);
+  const [shot, setShot] = useState<number | null>(null);
+  useEffect(() => {
+    setFrames([]);
+    setShot(null);
+    let live = true;
+    call<{at: number; label: string; src: string}[]>('taste:frames', c.id).then((f) => live && setFrames(f), () => {});
+    return () => void (live = false);
+  }, [c.id]);
+  const near = (t: number) => frames.reduce((b, f, i) => (Math.abs(f.at - t) < Math.abs(frames[b].at - t) ? i : b), 0);
+  const big = shot != null ? frames[shot] : null;
+  const dur = c.measured?.duration ?? Math.max(1, ...(c.story?.beats ?? []).map((b) => b.at + 1));
+  const pos = (t: number) => `${Math.min(100, Math.max(0, (t / dur) * 100))}%`;
+  const t = tierOf(c);
+  return (
+    <div className="modal tb-modal-wrap" onClick={onClose}>
+      {onPrev && <button className="tb-nav prev" onClick={(e) => (e.stopPropagation(), onPrev())} title="Previous (←)"><Icon name="chevronLeft" /></button>}
+      <div className="tb-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="tb-modal-media" style={big ? {backgroundImage: `url("${big.src}")`} : c.poster ? {backgroundImage: `url("${c.poster}")`} : undefined}>
+          {big && <div className="tb-shot-cap"><span className="tb-mono">{big.at}s</span> {big.label}</div>}
+          <div className="tb-modal-media-shade">
+            {c.craft?.palette?.length ? <div className="tb-palette">{c.craft.palette.map((p) => <i key={p} style={{background: p}} title={p} />)}</div> : null}
+          </div>
+        </div>
+        <div className="tb-modal-body">
+          <header className="tb-modal-head">
+            <div>
+              <div className="tb-meta">
+                <span className="tb-chip">{c.story?.archetype}</span>
+                <span className="tb-chip ghost">{c.niche}</span>
+                {c.creator && <span className="muted tiny">@{c.creator}</span>}
+              </div>
+              <h2>{c.title}</h2>
+              <p className="muted">{c.summary}</p>
+            </div>
+            <button className="icon" onClick={onClose} title="Close (Esc)"><Icon name="x" /></button>
+          </header>
+
+          <div className="tb-rate">
+            <span className="muted small">Your rating</span>
+            <div className="tb-seg">
+              {(['S', 'A', 'B'] as const).map((x) => <button key={x} className={`${c.tier === x ? 'on' : ''} ${!c.tier && t === x ? 'guess' : ''}`} onClick={() => onTier(c.tier === x ? null : x)}>{x}</button>)}
+            </div>
+            {!c.tier && t && <span className="muted tiny">analyst guessed {t}</span>}
+          </div>
+
+          {c.story && (
+            <section className="tb-sec">
+              <div className="tb-hook">
+                <em>{c.story.hook.type} hook · {c.story.hook.at}s · {c.story.hook.mode}</em>
+                <blockquote>{c.story.hook.line}</blockquote>
+                <p className="muted small">{c.story.premise}</p>
+              </div>
+            </section>
+          )}
+
+          {c.story && c.story.beats.length > 0 && (
+            <section className="tb-sec">
+              <h4>Story</h4>
+              <div className="tb-timeline">
+                <div className="tb-track">
+                  {c.story.emotion?.length > 1 && (
+                    <svg className="tb-curve" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden>
+                      <polyline points={c.story.emotion.map((e) => `${(e.at / dur) * 100},${30 - e.intensity * 26}`).join(' ')} />
+                    </svg>
+                  )}
+                  {c.story.beats.map((b, i) => <i key={i} className={`tb-tick ${frames.length ? 'live' : ''}`} style={{left: pos(b.at), background: BEAT_HUE[b.name]}} title={`${b.at}s ${b.name}`} onClick={() => frames.length && setShot(near(b.at))} />)}
+                  {big && <i className="tb-playhead" style={{left: pos(big.at)}} />}
+                  {(c.measured?.drops ?? []).map((d, i) => <i key={`d${i}`} className="tb-drop" style={{left: pos(d)}} title={`music drop ${d}s`} />)}
+                </div>
+                <div className="tb-scale"><span>0s</span><span>{Math.round(dur)}s</span></div>
+              </div>
+              {frames.length > 0 && (
+                <div className="tb-strip" role="list">
+                  {frames.map((f, i) => (
+                    <button key={i} role="listitem" className={`tb-frame ${shot === i ? 'on' : ''}`} onClick={() => setShot(shot === i ? null : i)} title={f.label}>
+                      <img src={f.src} alt={f.label} loading="lazy" />
+                      <span><b style={{color: BEAT_HUE[f.label.split(':')[0]] ?? 'var(--muted)'}}>{f.label.split(':')[0]}</b> {f.at}s</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <ol className="tb-beats">
+                {c.story.beats.map((b, i) => (
+                  <li key={i}>
+                    <span className="tb-beat-dot" style={{background: BEAT_HUE[b.name]}} />
+                    <span className="tb-mono">{b.at}s</span>
+                    <div><b>{b.name}</b> {b.line && <span>“{b.line}”</span>}<p className="muted">{b.visual}{b.intent ? ` · ${b.intent}` : ''}</p></div>
+                  </li>
+                ))}
+              </ol>
+              {c.story.loops.length > 0 && <div className="tb-loops">{c.story.loops.map((l, i) => <span key={i} className="tb-loop">? {l.question} <em>{l.opensAt}s → {l.closesAt ?? 'open'}{l.closesAt != null ? 's' : ''}</em></span>)}</div>}
+              <p className="small"><span className="muted">Payoff</span> {c.story.payoff.what} <span className="tb-mono">{c.story.payoff.at}s</span>{c.story.payoff.pictureAndSoundPeak ? ' · picture and sound peak together' : ''} · <span className="muted">ends</span> {c.story.ending}</p>
+            </section>
+          )}
+
+          {c.measured && (
+            <section className="tb-sec tb-numbers">
+              {[['Length', `${c.measured.duration}s`], ['Cuts', c.measured.cuts], ['Avg shot', `${c.measured.avgShot}s`], ['First cut', secs(c.measured.hookFirstCut)], ['On beat', c.measured.onBeatPct != null ? `${c.measured.onBeatPct}%` : '–'], ['BPM', c.measured.bpm ?? '–'], ['Words/s', c.measured.wordsPerSec || '–']].map(([k, v]) => <div key={k as string}><b>{v}</b><em>{k}</em></div>)}
+            </section>
+          )}
+
+          {c.craft && (
+            <section className="tb-sec">
+              <h4>Craft</h4>
+              <div className="traits">{c.craft.techniques.map((x) => <span key={x} className="trait">{x}</span>)}</div>
+              <dl className="tb-dl">
+                <dt>Type</dt><dd>{c.craft.typography}</dd>
+                <dt>Motion</dt><dd>{c.craft.motion}</dd>
+                <dt>Colour</dt><dd>{c.craft.color}</dd>
+                <dt>Music</dt><dd>{c.craft.sound.music}</dd>
+                <dt>SFX</dt><dd>{c.craft.sound.sfx}</dd>
+              </dl>
+              {c.links && c.links.length > 0 && (
+                <div className="tb-links">{c.links.map((l, i) => <span key={i}><b style={{color: BEAT_HUE[l.beat]}}>{l.beat}</b> <span className="tb-mono">{l.at}s</span> {l.technique}{l.sound ? ` + ${l.sound}` : ''}</span>)}</div>
+              )}
+            </section>
+          )}
+
+          <section className="tb-sec tb-why"><h4>Why it works</h4><p>{c.whyItWorks}</p></section>
+
+          {c.script && c.script.length > 0 && (
+            <details className="tb-sec"><summary><h4>Script</h4></summary>{c.script.map((l, i) => <p key={i} className="small"><span className="tb-mono">{l.at}s</span> {l.text}</p>)}</details>
+          )}
+
+          <footer className="row tb-modal-foot">
+            {c.url && <button className="ghost small" onClick={() => call('open:external', c.url)}><Icon name="external" size={13} /> Open the reel</button>}
+            <span className="spacer" />
+            <button className="ghost small danger" onClick={onRemove}><Icon name="trash" size={13} /> Remove</button>
+          </footer>
+        </div>
+      </div>
+      {onNext && <button className="tb-nav next" onClick={(e) => (e.stopPropagation(), onNext())} title="Next (→)"><Icon name="chevronRight" /></button>}
+    </div>
   );
 }
 

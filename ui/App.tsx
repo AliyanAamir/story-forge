@@ -5,10 +5,14 @@ import {Preview, PreviewHandle} from './components/Preview';
 import {LeftPanel} from './components/LeftPanel';
 import {AgentPanel} from './components/AgentPanel';
 import {Inspector} from './components/Inspector';
-import {ProjectPicker, SettingsModal, HistoryModal, OpenIntent, ExportModal, ExportOpts} from './components/Modals';
+import {ProjectPicker, SettingsModal, HistoryModal, OpenIntent, ExportModal, ExportOpts, LeaveDialog} from './components/Modals';
 import {Avatar} from './components/Avatar';
 import {Icon} from './components/Icon';
-import {Splitter, useLayout} from './components/Layout';
+import {Splitter, useLayout, PANEL_ORDER, PanelId, Dock} from './components/Layout';
+import {VisualMode} from './components/VisualMode';
+import type {SceneMode} from './components/Preview';
+
+const TITLE_OF: Record<string, string> = {library: 'Library', inspector: 'Clip inspector', agents: 'Agents'};
 import {ExportDock, ExportState} from './components/ExportDock';
 import {Job, QueueDrawer} from './components/Queue';
 import {MenuBar, TopMenu} from './components/MenuBar';
@@ -20,6 +24,7 @@ const MEDIA_EXT = /\.(mp4|mov|m4v|webm|mkv|avi|mp3|wav|m4a|aac|ogg|flac|png|jpe?
 
 export function App() {
   const [opened, setOpened] = useState<{name: string; previewUrl: string} | null>(null);
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [gestures, setGestures] = useState<Gesture[]>([]);
@@ -30,6 +35,9 @@ export function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [modal, setModal] = useState<'settings' | 'history' | 'export' | null>(null);
   const [history, setHistory] = useState<Commit[]>([]);
+  // scenes made with the old engine (Remotion) that are not converted to HyperFrames yet
+  const [pending, setPending] = useState<string[]>([]);
+  const [converting, setConverting] = useState(false);
   const [exporting, setExporting] = useState<ExportState | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [queueOpen, setQueueOpen] = useState(false);
@@ -50,7 +58,10 @@ export function App() {
   const preview = useRef<PreviewHandle>(null);
   const endedExports = useRef(new Set<string>());
   const [layout, setLayout, resetLayout] = useLayout();
-  const [dockHint, setDockHint] = useState<'left' | 'right' | null>(null);
+  const [dockHint, setDockHint] = useState<Dock | null>(null);
+  const [sceneMode, setSceneMode] = useState<SceneMode | null>(null);
+  const [sceneNonce, setSceneNonce] = useState(0);
+  const [visualMode, setVisualMode] = useState(false);
   const [focusComposer, setFocusComposer] = useState(0);
   const project = snap?.project;
   // the playhead changes every frame while playing; panels read it through this instead of re-rendering
@@ -99,7 +110,7 @@ export function App() {
         return i < 0 ? [a, ...list] : list.map((x) => (x.id === a.id ? a : x));
       })),
       on('agents-cleared', (keep: string[]) => setAgents((list) => list.filter((a) => keep.includes(a.id)))),
-      on('scenes', () => preview.current?.refresh()),
+      on('scenes', () => (preview.current?.refresh(), setSceneNonce((n) => n + 1), call<string[]>('project:pending').then(setPending, () => {}))),
       // each real agent edit shows a cursor for ~2.4s, then it is gone
       on('gesture', (g: Gesture) => {
         setGestures((l) => [...l.slice(-12), g]);
@@ -171,6 +182,7 @@ export function App() {
     setOpened({name: r.name, previewUrl: r.previewUrl});
     setSnap({project: r.project, canUndo: r.canUndo, canRedo: r.canRedo});
     setHistory(r.history);
+    setPending(r.pendingConversion ?? []);
     setAgents(r.agents ?? []);
     call<Job[]>('queue:list').then(setJobs, () => setJobs([]));
     setSelection([]);
@@ -272,6 +284,7 @@ export function App() {
       else if (mod && k === 'j') (e.preventDefault(), setQueueOpen((o) => !o));
       else if (mod && k === 'k') (e.preventDefault(), setCanvasOpen((o) => !o));
       else if (mod && e.shiftKey && k === 't') (e.preventDefault(), setLayout({timelineOpen: !layout.timelineOpen}));
+      else if (mod && e.shiftKey && k === 'v') (e.preventDefault(), setVisualMode(true));
       else if (mod && e.shiftKey && k === 'a') (e.preventDefault(), setLayout({agentOpen: true, agentView: layout.agentView === 'full' ? 'sidebar' : 'full'}));
       else if (e.code === 'KeyS' && e.altKey && !mod) (e.preventDefault(), project.clips.filter((c) => selection.includes(c.id) && c.type === 'video' && (c.volume ?? 1) > 0 && project.media.find((m) => m.src === c.src)?.hasAudio).forEach((c) => doOp('detachAudio', {id: c.id})));
       else if (k === 's' && !mod) splitAtPlayhead();
@@ -309,16 +322,31 @@ export function App() {
   const centerMin = Math.max(420, Math.round(winW * 0.34));
   const budget = Math.max(0, winW - centerMin);
   const agentFull = layout.agentOpen && layout.agentView === 'full';
-  let libW = layout.libOpen ? Math.max(LIB_MIN, layout.libW) : LIB_RAIL;
-  let agentW = layout.agentOpen ? Math.max(AGENT_MIN, layout.agentW) : AGENT_RAIL;
+  // what each column holds: panels docked there that are showing, and closed ones (shown as rail buttons)
+  const dockOf = (id: PanelId) => (id === 'library' ? layout.dock.library ?? layout.libSide : layout.dock[id]);
+  const showing: Record<PanelId, boolean> = {
+    library: layout.libOpen,
+    agents: layout.agentOpen,
+    inspector: selectedClips.length === 1 && !agentFull,
+    scene: false, // the scene's layers and timing live in the Clip inspector now
+  };
+  const closable: PanelId[] = ['library', 'agents'];
+  const column = (side: 'left' | 'right') => ({
+    open: PANEL_ORDER.filter((id) => dockOf(id) === side && showing[id] && !(id === 'agents' && agentFull)),
+    closed: closable.filter((id) => dockOf(id) === side && !showing[id]),
+  });
+  const leftCol = column('left'), rightCol = column('right');
+  const railW = (c: ReturnType<typeof column>) => (c.closed.length ? LIB_RAIL + 6 : 0);
+  let libW = leftCol.open.length ? Math.max(LIB_MIN, layout.libW) : railW(leftCol);
+  let agentW = rightCol.open.length ? Math.max(AGENT_MIN, layout.agentW) : railW(rightCol) || (dockOf('agents') === 'right' && agentFull ? AGENT_RAIL : 0);
   if (!agentFull && libW + agentW > budget) {
     // window got narrower: shrink both toward their minimums, proportionally to how far above it they are
     const over = libW + agentW - budget;
-    const room = (layout.libOpen ? libW - LIB_MIN : 0) + (layout.agentOpen ? agentW - AGENT_MIN : 0);
+    const room = (leftCol.open.length ? libW - LIB_MIN : 0) + (rightCol.open.length ? agentW - AGENT_MIN : 0);
     if (room > 0) {
       const k = Math.min(1, over / room);
-      if (layout.libOpen) libW -= (libW - LIB_MIN) * k;
-      if (layout.agentOpen) agentW -= (agentW - AGENT_MIN) * k;
+      if (leftCol.open.length) libW -= (libW - LIB_MIN) * k;
+      if (rightCol.open.length) agentW -= (agentW - AGENT_MIN) * k;
     }
   }
   libW = Math.round(libW);
@@ -327,9 +355,7 @@ export function App() {
   const agentMax = Math.max(AGENT_MIN, Math.min(820, budget - libW));
   const libCol = `${libW}px`;
   const agentCol = `${agentW}px`;
-  const gridStyle = layout.libSide === 'left'
-    ? {gridTemplateColumns: `${libCol} minmax(0, 1fr) ${agentCol}`, gridTemplateAreas: "'top top top' 'lib center agents' 'bottom bottom bottom'"}
-    : {gridTemplateColumns: `minmax(0, 1fr) ${libCol} ${agentCol}`, gridTemplateAreas: "'top top top' 'center lib agents' 'bottom bottom bottom'"};
+  const gridStyle = {gridTemplateColumns: `${libCol} minmax(0, 1fr) ${agentCol}`, gridTemplateAreas: "'top top top' 'left center right' 'bottom bottom bottom'"};
 
   // video clips in the selection whose sound can be split onto an audio track
   const splittable = selectedClips.filter((c) => c.type === 'video' && (c.volume ?? 1) > 0 && project.media.find((m) => m.src === c.src)?.hasAudio);
@@ -373,9 +399,11 @@ export function App() {
   const openHistory = async () => (setHistory(await call('history')), setModal('history'));
   const active = jobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
   const anyRunning = agents.some((a) => a.status === 'running');
+  // leaving the project while agents or jobs run: ask first, and stop them if the user leaves
+  const leave = (then: () => void = () => setOpened(null)) => (anyRunning || active ? setLeaving(() => then) : then());
   const menus: TopMenu[] = [
     {label: 'File', items: [
-      {label: 'All projects', onClick: () => setOpened(null)},
+      {label: 'All projects', onClick: () => leave()},
       {label: 'Show project in Finder', onClick: () => call('project:reveal', opened.name)},
       '-',
       {label: 'Import media…', hint: '⌘I', onClick: () => run(call('media:pick', {place: false}))},
@@ -407,10 +435,12 @@ export function App() {
       {label: 'Agents in full window', hint: '⇧⌘A', checked: layout.agentOpen && layout.agentView === 'full', onClick: () => setLayout({agentOpen: true, agentView: layout.agentView === 'full' ? 'sidebar' : 'full'})},
       {label: 'Timeline', hint: '⇧⌘T', checked: layout.timelineOpen, onClick: () => setLayout({timelineOpen: !layout.timelineOpen})},
       {label: 'Library', checked: layout.libOpen, onClick: () => setLayout({libOpen: !layout.libOpen})},
-      {label: 'Library side', sub: [
-        {label: 'Left', checked: layout.libSide === 'left', onClick: () => setLayout({libSide: 'left'})},
-        {label: 'Right', checked: layout.libSide === 'right', onClick: () => setLayout({libSide: 'right'})},
-      ]},
+      ...(['library', 'agents', 'inspector'] as PanelId[]).map((id) => ({label: `${TITLE_OF[id]} side`, sub: [
+        {label: 'Left', checked: (id === 'library' ? layout.dock.library ?? layout.libSide : layout.dock[id]) === 'left', onClick: () => setLayout({dock: {...layout.dock, [id]: 'left'}, ...(id === 'library' && {libSide: 'left' as const})})},
+        {label: 'Right', checked: (id === 'library' ? layout.dock.library ?? layout.libSide : layout.dock[id]) === 'right', onClick: () => setLayout({dock: {...layout.dock, [id]: 'right'}, ...(id === 'library' && {libSide: 'right' as const})})},
+      ]})),
+      {label: 'Reset panel layout', onClick: () => resetLayout()},
+      {label: 'Visual Mode (the making of)', hint: '⇧⌘V', onClick: () => setVisualMode(true)},
       {label: 'Canvas', hint: '⌘K', checked: canvasOpen, onClick: () => setCanvasOpen((o) => !o)},
       {label: 'Queue', hint: '⌘J', onClick: () => setQueueOpen(true)},
       '-',
@@ -427,7 +457,7 @@ export function App() {
       '-',
       {label: 'Show last export in Finder', disabled: !exporting?.out, onClick: () => exporting?.out && call('reveal', exporting.out)},
       {label: 'Play last export', disabled: !exporting?.out, onClick: () => exporting?.out && call('space:open', exporting.out)},
-      {label: 'All exports…', onClick: () => (sessionStorage.setItem('vs-open-space', 'videos'), setOpened(null))},
+      {label: 'All exports…', onClick: () => leave(() => (sessionStorage.setItem('vs-open-space', 'videos'), setOpened(null)))},
     ]},
     {label: 'Agents', items: [
       {label: 'Open Canvas (pipelines)', hint: '⌘K', onClick: () => setCanvasOpen(true)},
@@ -439,31 +469,127 @@ export function App() {
       {label: 'Stop all agents', disabled: !anyRunning, onClick: () => call('agent:stop')},
       {label: 'Clear finished agents', disabled: !agents.some((a) => a.status !== 'running'), onClick: () => call('agents:clear')},
       '-',
-      {label: 'Models and rules…', onClick: () => (sessionStorage.setItem('vs-open-space', 'agents'), setOpened(null))},
+      {label: 'Models and rules…', onClick: () => leave(() => (sessionStorage.setItem('vs-open-space', 'agents'), setOpened(null)))},
     ]},
   ];
 
 
-  // drag the library header across the preview's midline to re-dock it
-  function dragDock(e: React.PointerEvent) {
-    if ((e.target as HTMLElement).closest('button')) return;
-    const pick = (ev: PointerEvent): 'left' | 'right' => (ev.clientX > window.innerWidth / 2 ? 'right' : 'left');
-    const move = (ev: PointerEvent) => setDockHint(pick(ev));
+  // Drag any side panel by its header: near the left or right edge it docks there; the scene editor can also be
+  // dropped in the middle to float over the preview. The choice is remembered.
+  function dragPanel(e: React.PointerEvent, id: PanelId) {
+    if ((e.target as HTMLElement).closest('button, input, select, textarea')) return;
+    const floats = id === 'scene';
+    const pick = (ev: PointerEvent): Dock | null => {
+      const x = ev.clientX / window.innerWidth;
+      return x < 0.3 ? 'left' : x > 0.7 ? 'right' : floats ? 'float' : null;
+    };
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
+      moved = true;
+      document.body.classList.add('dragging-panel');
+      setDockHint(pick(ev));
+    };
     const up = (ev: PointerEvent) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      document.body.classList.remove('dragging-panel');
       setDockHint(null);
-      if (Math.abs(ev.clientX - e.clientX) > 40) setLayout({libSide: pick(ev)});
+      const to = moved ? pick(ev) : null;
+      if (to && to !== dockOf(id)) setLayout({dock: {...layout.dock, [id]: to}, ...(id === 'library' && to !== 'float' && {libSide: to})});
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   }
+  const TITLES: Record<PanelId, string> = {library: 'Library', inspector: 'Clip', agents: 'Agents', scene: 'Scene'};
+  // the motion graphic's layers and timing, inside the inspector; picking a layer opens the scene on the stage
+  const sceneProps = selectedClips[0]?.type === 'scene' ? {
+    url: opened.previewUrl,
+    nonce: sceneNonce,
+    sel: sceneMode?.clip === selectedClips[0].id ? sceneMode.sel : null,
+    onSelect: (id: string | null) => {
+      const clip = selectedClips[0].id;
+      if (sceneMode?.clip !== clip) preview.current?.send({type: 'sceneEnter', clip});
+      setSceneMode({scene: selectedClips[0].scene!, clip, sel: id});
+      setTimeout(() => preview.current?.send({type: 'sceneSelect', id}), 60);
+    },
+  } : undefined;
+
+  const bar = (id: PanelId, side: 'left' | 'right', extra?: React.ReactNode) => (
+    <div className="dock-bar" onPointerDown={(e) => dragPanel(e, id)} title="Drag to dock it on the other side">
+      <span className="grip"><Icon name="grip" size={14} /></span><span>{TITLES[id]}</span><span className="spacer" />
+      {extra}
+      <button className="icon" title={`Move ${side === 'left' ? 'right' : 'left'}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => setLayout({dock: {...layout.dock, [id]: side === 'left' ? 'right' : 'left'}, ...(id === 'library' && {libSide: side === 'left' ? 'right' : 'left'})})}><Icon name="swap" size={14} /></button>
+      {closable.includes(id) && <button className="icon" title="Collapse" onPointerDown={(e) => e.stopPropagation()} onClick={() => setLayout(id === 'library' ? {libOpen: false} : {agentOpen: false})}><Icon name={side === 'left' ? 'panelLeft' : 'panelRight'} size={14} /></button>}
+    </div>
+  );
+  const panel = (id: PanelId, side: 'left' | 'right') => {
+    if (id === 'library') return (
+      <section key={id} className="dock-panel grow lib-panel">
+        {bar(id, side)}
+        <LeftPanel project={project} previewUrl={opened.previewUrl} getFrame={getFrame} directions={directions} setDirections={setDirections} run={run} toast={toast} />
+      </section>
+    );
+    if (id === 'inspector') return (
+      <section key={id} className="dock-panel">
+        <div className="insp-wrap" style={{maxHeight: layout.inspH}}><Inspector clip={selectedClips[0]} project={project} doOp={doOp} run={run} getFrame={getFrame} seek={seek} side={side} scene={sceneProps} onDragHeader={(e) => dragPanel(e, 'inspector')} onSwap={() => setLayout({dock: {...layout.dock, inspector: side === 'left' ? 'right' : 'left'}})} /></div>
+        <Splitter axis="y" dir={1} min={80} max={700} value={layout.inspH} onChange={(inspH) => setLayout({inspH})} className="inline" />
+      </section>
+    );
+    return (
+      <section key={id} className={`dock-panel grow agents ${agentFull ? 'full' : ''}`}>
+        <AgentPanel
+          agents={agents}
+          project={project}
+          selection={selectedClips}
+          directions={directions}
+          setDirections={setDirections}
+          getFrame={getFrame}
+          run={run}
+          toast={toast}
+          focus={focusComposer}
+          autoBrief={autoBrief}
+          previewUrl={opened.previewUrl}
+          onCollapse={onCollapseAgents}
+          view={layout.agentView}
+          onView={onAgentView}
+          onFinished={onFinished}
+          side={side}
+          onDragHeader={(e) => dragPanel(e, 'agents')}
+          onSwap={() => setLayout({dock: {...layout.dock, agents: side === 'left' ? 'right' : 'left'}})}
+        />
+      </section>
+    );
+  };
+  const rail = (id: PanelId, side: 'left' | 'right') => id === 'library' ? (
+    <button key={id} className="rail-btn" onClick={() => setLayout({libOpen: true})} title="Open library">
+      <Icon name={side === 'left' ? 'panelLeft' : 'panelRight'} /><span className="vlabel">Library · Media</span>
+      {directions.length > 0 && <span className="rail-badge">{directions.length}</span>}
+    </button>
+  ) : (
+    <button key={id} className="rail-btn" onClick={() => setLayout({agentOpen: true})} title="Open agents">
+      <Icon name={side === 'left' ? 'panelLeft' : 'panelRight'} /><span className="vlabel">Agents</span>
+      <span className="rail-avatars">{agents.slice(0, 6).map((a) => <Avatar key={a.id} agent={a} size={28} />)}</span>
+    </button>
+  );
+  const dockColumn = (side: 'left' | 'right', col: ReturnType<typeof column>) => (
+    <aside className={`dock-col ${side} ${col.open.length ? '' : 'rail'}`}>
+      {col.open.map((id) => panel(id, side))}
+      {/* the agents in full window stay mounted wherever they dock */}
+      {agentFull && dockOf('agents') === side && panel('agents', side)}
+      {col.open.length > 0 && col.closed.length > 0 && <div className="dock-tabs">{col.closed.map((id) => <button key={id} className="ghost small" onClick={() => setLayout(id === 'library' ? {libOpen: true} : {agentOpen: true})}><Icon name={side === 'left' ? 'panelLeft' : 'panelRight'} size={12} /> {TITLES[id]}</button>)}</div>}
+      {!col.open.length && col.closed.map((id) => rail(id, side))}
+      {col.open.length > 0 && (side === 'left'
+        ? <Splitter axis="x" dir={1} min={LIB_MIN} max={libMax} value={libW} onChange={(libW) => setLayout({libW})} className="edge-r" />
+        : <Splitter axis="x" dir={-1} min={AGENT_MIN} max={agentMax} value={agentW} onChange={(agentW) => setLayout({agentW})} className="edge-l" />)}
+    </aside>
+  );
 
   return (
     <div className="app" style={{...gridStyle, gridTemplateRows: `44px minmax(0, 1fr) ${layout.timelineOpen ? layout.bottomH : 0}px`}}>
       <header className="topbar">
         <div className="tb-left">
-          <button className="brand" onClick={() => setOpened(null)} title="All projects"><img className="logo-img" src="./logo.png" alt="" /></button>
+          <button className="brand" onClick={() => leave()} title="All projects"><img className="logo-img" src="./logo.png" alt="" /></button>
           <MenuBar menus={menus} />
         </div>
         <div className="tb-center">
@@ -473,34 +599,32 @@ export function App() {
           <button className="tb-icon" disabled={!snap.canUndo} onClick={() => run(call('undo'))} title="Undo (⌘Z)"><Icon name="undo" size={15} /></button>
           <button className="tb-icon" disabled={!snap.canRedo} onClick={() => run(call('redo'))} title="Redo (⇧⌘Z)"><Icon name="redo" size={15} /></button>
           <span className="tb-div" />
+          <button className="tb-queue tb-visual" onClick={() => setVisualMode(true)} title="Visual Mode: the making of this video (⇧⌘V)">
+            <Icon name="sparkles" size={14} /><span>Visual Mode</span>
+          </button>
           <button className={`tb-queue ${active ? 'on' : ''}`} onClick={() => setQueueOpen(true)} title="Queue: everything running and waiting">
             <Icon name="layers" size={14} /><span>Queue</span>{active > 0 && <em>{active}</em>}
           </button>
         </div>
       </header>
 
-      {/* library: collapsible, dockable on either side of the preview, resizable */}
-      <aside className={`lib dock-${layout.libSide} ${layout.libOpen ? '' : 'rail'}`}>
-        {layout.libOpen ? (
-          <>
-            <div className="dock-bar" onPointerDown={(e) => dragDock(e)} title="Drag to the other side of the preview to move">
-              <span className="grip"><Icon name="grip" size={14} /></span><span>Library</span><span className="spacer" />
-              <button className="icon" title={`Dock ${layout.libSide === 'left' ? 'right' : 'left'}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => setLayout({libSide: layout.libSide === 'left' ? 'right' : 'left'})}><Icon name="swap" size={14} /></button>
-              <button className="icon" title="Collapse" onPointerDown={(e) => e.stopPropagation()} onClick={() => setLayout({libOpen: false})}><Icon name={layout.libSide === 'left' ? 'panelLeft' : 'panelRight'} size={14} /></button>
-            </div>
-            <LeftPanel project={project} previewUrl={opened.previewUrl} getFrame={getFrame} directions={directions} setDirections={setDirections} run={run} toast={toast} />
-            <Splitter axis="x" dir={layout.libSide === 'left' ? 1 : -1} min={LIB_MIN} max={libMax} value={libW} onChange={(libW) => setLayout({libW})} className={layout.libSide === 'left' ? 'edge-r' : 'edge-l'} />
-          </>
-        ) : (
-          <button className="rail-btn" onClick={() => setLayout({libOpen: true})} title="Open library">
-            <Icon name={layout.libSide === 'left' ? 'panelLeft' : 'panelRight'} /><span className="vlabel">Library · Media</span>
-            {directions.length > 0 && <span className="rail-badge">{directions.length}</span>}
-          </button>
-        )}
-      </aside>
+      {/* side columns: every panel docks left or right by dragging its header */}
+      {dockColumn('left', leftCol)}
 
       <main className="center">
-        <Preview ref={preview} url={opened.previewUrl} project={project} agents={running} onFrame={setFrame} onPlaying={setPlaying} selection={selection} onPick={onPick} doOp={doOp} run={run} getFrame={getFrame} />
+        {pending.length > 0 && (
+          <div className="convert-bar">
+            <span>{pending.length === 1 ? `${pending[0]} was` : `${pending.length} scenes were`} made with the old engine. Convert {pending.length === 1 ? 'it' : 'them'} to HyperFrames to see and export {pending.length === 1 ? 'it' : 'them'}; builders rewrite each scene and keep its look and words.</span>
+            <button className="primary" disabled={converting} onClick={async () => {
+              setConverting(true);
+              const r = await run(call<{converted: string[]; failed: string[]}>('project:convert'));
+              setConverting(false);
+              setPending(await call<string[]>('project:pending').catch(() => []));
+              if (r) toast(r.failed.length ? `Converted ${r.converted.length}; ${r.failed.join(', ')} need${r.failed.length === 1 ? 's' : ''} a rebuild` : `Converted ${r.converted.length} scene${r.converted.length === 1 ? '' : 's'}`, r.failed.length ? 'error' : 'info');
+            }}>{converting ? 'Converting…' : `Convert ${pending.length === 1 ? 'scene' : `${pending.length} scenes`}`}</button>
+          </div>
+        )}
+        <Preview ref={preview} url={opened.previewUrl} project={project} agents={running} onFrame={setFrame} onPlaying={setPlaying} selection={selection} onPick={onPick} doOp={doOp} run={run} getFrame={getFrame} gestures={gestures} onSceneMode={(m) => (setSceneMode(m), m && setSelection([m.clip]))} />
         <div className="transport">
           <button className="ghost" onClick={() => seek(0)} title="Start (Home)"><Icon name="skipBack" /></button>
           <button className="ghost" onClick={() => seek(frame - 1)} title="Back 1 frame (←)"><Icon name="chevronLeft" /></button>
@@ -513,7 +637,7 @@ export function App() {
           <span className="muted small">{project.fps} fps</span>
           <button className={`ghost tl-toggle ${layout.timelineOpen ? '' : 'off'}`} onClick={() => setLayout({timelineOpen: !layout.timelineOpen})} title={`${layout.timelineOpen ? 'Hide' : 'Show'} the timeline (⇧⌘T)`}><Icon name={layout.timelineOpen ? 'eyeOff' : 'eye'} size={14} /><span>Timeline</span></button>
         </div>
-        {dockHint && <div className={`dock-hint ${dockHint}`}>Drop to dock {dockHint}</div>}
+        {dockHint && <div className={`dock-hint ${dockHint}`}>{dockHint === 'float' ? 'Drop to float over the preview' : `Drop to dock ${dockHint}`}</div>}
         {dragging && (
           <div className="drop-zones">
             {([['media', 'Add to media', 'upload'], ['timeline', `Add to timeline at ${tc(frame, project.fps)}`, 'film']] as const).map(([k, label, icon]) => (
@@ -535,41 +659,7 @@ export function App() {
         )}
       </main>
 
-      <aside className={`agents ${layout.agentOpen ? '' : 'rail'} ${layout.agentOpen && layout.agentView === 'full' ? 'full' : ''}`}>
-        {layout.agentOpen ? (
-          <>
-            {selectedClips.length === 1 && layout.agentView !== 'full' && (
-              <>
-                <div className="insp-wrap" style={{maxHeight: layout.inspH}}><Inspector clip={selectedClips[0]} project={project} doOp={doOp} run={run} /></div>
-                <Splitter axis="y" dir={1} min={80} max={700} value={layout.inspH} onChange={(inspH) => setLayout({inspH})} className="inline" />
-              </>
-            )}
-            <AgentPanel
-              agents={agents}
-              project={project}
-              selection={selectedClips}
-              directions={directions}
-              setDirections={setDirections}
-              getFrame={getFrame}
-              run={run}
-              toast={toast}
-              focus={focusComposer}
-              autoBrief={autoBrief}
-              previewUrl={opened.previewUrl}
-              onCollapse={onCollapseAgents}
-              view={layout.agentView}
-              onView={onAgentView}
-              onFinished={onFinished}
-            />
-            {layout.agentView !== 'full' && <Splitter axis="x" dir={-1} min={AGENT_MIN} max={agentMax} value={agentW} onChange={(agentW) => setLayout({agentW})} className="edge-l" />}
-          </>
-        ) : (
-          <button className="rail-btn" onClick={() => setLayout({agentOpen: true})} title="Open agents">
-            <Icon name="panelRight" /><span className="vlabel">Agents</span>
-            <span className="rail-avatars">{agents.slice(0, 6).map((a) => <Avatar key={a.id} agent={a} size={28} />)}</span>
-          </button>
-        )}
-      </aside>
+      {dockColumn('right', rightCol)}
 
       {layout.timelineOpen && <section className="bottom">
         <Splitter axis="y" dir={-1} min={160} max={720} value={layout.bottomH} onChange={(bottomH) => setLayout({bottomH})} className="edge-t" />
@@ -594,6 +684,21 @@ export function App() {
 
       {modal === 'settings' && <SettingsModal onClose={async () => (setModal(null), setAuth(await call('auth:get')))} run={run} />}
       {modal === 'export' && <ExportModal width={project.width} height={project.height} frames={projectDuration(project)} fps={project.fps} onClose={() => setModal(null)} onExport={exportVideo} />}
+      {leaving && (
+        <LeaveDialog
+          agents={agents.filter((a) => a.status === 'running')}
+          jobs={jobs.filter((j) => j.status === 'running' || j.status === 'queued')}
+          onStay={() => setLeaving(null)}
+          onLeave={async () => {
+            await call('agent:stop').catch(() => {});
+            await call('queue:cancel-queued').catch(() => {});
+            for (const j of jobs.filter((x) => x.status === 'running' && x.cancellable)) await call('queue:cancel', j.id).catch(() => {});
+            const then = leaving;
+            setLeaving(null);
+            then();
+          }}
+        />
+      )}
       {modal === 'history' && <HistoryModal history={history} onClose={() => setModal(null)} onRestore={async (sha) => (await run(call('restore', sha)), setHistory(await call('history')), setModal(null))} />}
       {canvasOpen && <Suspense fallback={<div className="cv cv-loading"><i className="spin" /></div>}><Canvas project={project} previewUrl={opened.previewUrl} run={run} toast={toast} onClose={() => setCanvasOpen(false)} /></Suspense>}
       {queueOpen && <QueueDrawer jobs={jobs} onClose={() => setQueueOpen(false)} />}
@@ -604,6 +709,7 @@ export function App() {
         run(call<{textClip: string | null}>('clip:behind-text', {id, text, subject})).then((r) => r && toast(text ? 'Text is behind the subject. Select it to change the words, font or size.' : 'The cut-out is on the Subject track. Put text or graphics on the Behind track under it.', 'info'));
       }} />}
       {exporting && <ExportDock x={exporting} onDismiss={() => setExporting(null)} onCancel={stopExport} />}
+      {visualMode && <VisualMode previewUrl={opened.previewUrl} onClose={() => setVisualMode(false)} />}
       <Toasts toasts={toasts} dismiss={dismiss} />
     </div>
   );

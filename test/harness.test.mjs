@@ -26,13 +26,13 @@ test('connector skills are offered only while the connector is live', () => {
   const off = skillOptions([], {role: 'director', topic, requires: {higgsfield: false}}).skills ?? [];
   assert.ok(on.includes('storyforge:stickman-story-shorts'));
   assert.ok(!off.includes('storyforge:stickman-story-shorts'));
-  assert.ok(on.length <= 2);
+  assert.ok(on.length <= 4);
 });
 
-test('builders always get the scene skill, plus at most two routed ones', () => {
+test('builders always get the scene and motion playbooks, plus at most four routed ones', () => {
   const ids = skillOptions([], {role: 'builder', topic: 'A kinetic title card with a bar chart counting up'}).skills;
-  assert.equal(ids[0], 'storyforge:remotion-scenes');
-  assert.ok(ids.length <= 3);
+  for (const n of ['storyforge-scenes', 'motion-design', 'hyperframes-motion-doctrine']) assert.ok(ids.includes(`storyforge:${n}`), n);
+  assert.ok(ids.length <= 7);
 });
 
 test('YAML block-scalar descriptions are read in full', () => {
@@ -56,14 +56,26 @@ test('the balance tool is one that needs no arguments', () => {
   assert.equal(balanceTool(tools).name, 'get_balance');
 });
 
-test('no role defaults to Fable, and a blocked model falls back', () => {
-  assert.ok(Object.values(MODELS).every((m) => !m.includes('fable')));
-  blockedModels.add('claude-fable-5-2');
+test('only the Orchestrator prefers Fable, and a blocked model falls back', () => {
+  assert.deepEqual(Object.entries(MODELS).filter(([, m]) => m.includes('fable')).map(([k]) => k), ['orchestrator']);
+  blockedModels.add('claude-opus-5-5');
+  assert.equal(runnableModel('claude-fable-5-2'), 'claude-sonnet-5-5');
+  blockedModels.delete('claude-opus-5-5');
   assert.equal(runnableModel('claude-fable-5-2'), 'claude-opus-5-5');
-  blockedModels.clear();
-  assert.equal(runnableModel('claude-fable-5-2'), 'claude-fable-5-2');
 });
 
 test('usage sums every model a run called', () => {
   assert.deepEqual(sumUsage({a: {inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 100, cacheCreationInputTokens: 20}, b: {inputTokens: 1, outputTokens: 1}}), {input: 11, output: 6, cacheRead: 100, cacheWrite: 20});
+});
+
+test('scenes are the HTML files in scenes/, digit-first names included', async () => {
+  const P = await import('../core/project.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-'));
+  fs.mkdirSync(path.join(dir, 'scenes'));
+  for (const n of ['01Hook', 'Title']) fs.writeFileSync(path.join(dir, 'scenes', `${n}.html`), '<template></template>');
+  fs.writeFileSync(path.join(dir, 'scenes', 'Old.tsx'), 'export default () => null;');
+  assert.deepEqual(P.syncScenes(dir), ['01Hook', 'Title']);
+  assert.ok(!fs.existsSync(path.join(dir, 'scenes', 'index.ts')));
+  // a renamed scene keeps its composition id and timeline key in step with the file name
+  assert.equal(P.renameScene(`<div id="root" data-composition-id="01Hook"></div><script>sf.done('01Hook', tl)</script>`, '01Hook', 'Hook01'), `<div id="root" data-composition-id="Hook01"></div><script>sf.done('Hook01', tl)</script>`);
 });

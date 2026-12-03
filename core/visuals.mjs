@@ -1,10 +1,10 @@
 // Where product and generated visuals come from. 'local' lifts the product off its backdrop and has
-// Builders composite it into a designed Remotion scene. A Higgsfield connector plugs in here later:
+// Builders composite it into a designed HyperFrames scene. A Higgsfield connector plugs in here later:
 // implement prepareProduct (and later generateShot) for it and flip `available`.
 import {cutoutProduct} from './cutout.mjs';
 
 export const VISUAL_PROVIDERS = {
-  local: {label: 'Built in (cutout + Remotion compositing)', available: true},
+  local: {label: 'Built in (cutout + HyperFrames compositing)', available: true},
   higgsfield: {label: 'Higgsfield', available: false, note: 'Connector not set up yet'},
 };
 

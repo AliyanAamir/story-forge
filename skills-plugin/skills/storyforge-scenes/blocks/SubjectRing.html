@@ -1,0 +1,32 @@
+<template>
+  <!-- Words orbit the speaker: half the ring passes behind the body, half crosses in front of it. Needs footage under the scene.
+       Layer order is the whole trick: room, big word, back of the ring, the cut-out speaker, front of the ring. -->
+  <style>
+    #root { position: absolute; inset: 0; background: var(--sf-bg); }
+    #subjectring-room { filter: blur(14px) brightness(0.45) saturate(0.7); transform: scale(1.08); }
+    #subjectring-word { position: absolute; left: 0; right: 0; top: 16%; margin: 0; text-align: center; font-size: 380px; line-height: 0.9; color: var(--sf-accent); }
+    /* the ring sits at chest height, wider than the shoulders: the back half hides behind the body, the front half crosses it */
+    .subjectring-type { top: 54%; font-family: var(--sf-sans); font-size: 112px; letter-spacing: 0.01em; color: var(--sf-text); }
+    /* two voices: the heavy display word and the ring in the body face */
+    #subjectring-back { filter: brightness(0.55); }
+  </style>
+  <div id="root" data-composition-id="SubjectRing" data-width="1080" data-height="1920">
+    <div id="subjectring-room" data-sf-footage="under"></div>
+    <h1 id="subjectring-word" class="sf-display sf-upper" data-sf-text="word">Verify</h1>
+    <div id="subjectring-back" class="subjectring-type"></div>
+    <div id="subjectring-me" data-sf-footage="subject"></div>
+    <div id="subjectring-front" class="subjectring-type" data-sf-text="ring">NOBODY CHECKED IT</div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      const ring = {at: 0.2, dur: 2.6, turns: 0.8, radius: 500, tilt: -14, roll: -5, out: 2.7};
+      sf.fit('#subjectring-word', {width: 0.9});
+      sf.reveal(tl, '#subjectring-word', {at: 0.1, preset: 'blur', out: 2.7});
+      sf.orbit(tl, '#subjectring-front', {...ring, side: 'front'});
+      sf.orbit(tl, '#subjectring-back', {...ring, side: 'back', copy: '#subjectring-front'});
+      tl.set({}, {}, 3);
+      sf.done('SubjectRing', tl);
+    })();
+  </script>
+</template>

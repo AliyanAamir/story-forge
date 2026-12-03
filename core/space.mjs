@@ -3,11 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {projectsRoot, listProjects, platformOf, probe, depsDir} from './project.mjs';
+import {projectsRoot, listProjects, platformOf, probe, ffmpegPath} from './project.mjs';
 
 const exec = promisify(execFile);
-const compositor = path.join(depsDir(), '@remotion', `compositor-${process.platform}-${process.arch}`);
-const ffmpeg = (args) => (fs.existsSync(path.join(compositor, 'ffmpeg')) ? exec(path.join(compositor, 'ffmpeg'), args, {env: {...process.env, DYLD_LIBRARY_PATH: compositor}}) : exec('ffmpeg', args));
+const ffmpeg = (args) => exec(ffmpegPath(), args);
 
 // Exports from every project's out/ folder, newest first, each with a cached poster frame.
 export async function listExports() {

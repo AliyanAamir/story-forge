@@ -10,7 +10,7 @@ The `higgsfield` tools generate on the user's own account and spend their credit
 ## When to generate, when to build
 
 - **Generate** what code can't draw well: real-looking footage and b-roll, people and characters, environments, products placed in real scenes, cinematic camera moves, story keyframes, voices, ambience and foley.
-- **Build with Remotion** (create_motion_graphic) what must be exact or typographic: titles, kinetic type, captions, charts, UI, logos, lower thirds. Never ask a video model for readable paragraphs or data.
+- **Build as a motion graphic** (create_motion_graphic, HTML + GSAP) what must be exact or typographic: titles, kinetic type, captions, charts, UI, logos, lower thirds. Never ask a video model for readable paragraphs or data.
 - **Combine**: a generated plate or b-roll clip on the timeline with a motion graphic overlay on top is usually the best-looking result.
 
 ## Model choice (defaults; confirm ids with the model listing tool once per session)

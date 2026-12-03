@@ -1,0 +1,18 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #text3d-word { font-size: 220px; }
+  </style>
+  <div id="root" data-composition-id="Text3D" data-width="1080" data-height="1920">
+    <div class="sf-place sf-place-top">
+      <div id="text3d-word" data-sf-text="word">WOW</div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.text3d(tl, '#text3d-word', {at: 0.15, face: 'gold'});
+      sf.done('Text3D', tl);
+    })();
+  </script>
+</template>

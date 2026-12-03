@@ -7,6 +7,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {ff} from './project.mjs';
 import {cutoutSubjects} from './rembg.mjs';
+import {matteName} from './footage.mjs';
+
+export {matteName};
 
 // Video needs speed: u2net_human_seg cuts a person cleanly at ~0.3 s a frame (BiRefNet takes ~11 s).
 // best = BiRefNet, for a short clip where the finest hair edge matters.
@@ -20,8 +23,7 @@ export async function matteClip(dir, clip, {fps, subject = 'person', say = () =>
   const speed = clip.speed ?? 1;
   const from = (clip.trimBefore ?? 0) / fps;
   const secs = (clip.duration * speed) / fps;
-  const key = crypto.createHash('sha1').update(JSON.stringify([clip.src, clip.trimBefore ?? 0, clip.duration, speed, fps, subject])).digest('hex').slice(0, 12);
-  const name = `${path.basename(clip.src).replace(/\.\w+$/, '')}-subject-${key}.webm`;
+  const {key, name} = matteName(clip, fps, subject);
   const out = path.join(dir, 'public', 'media', name);
   if (fs.existsSync(out)) {
     let top = null;

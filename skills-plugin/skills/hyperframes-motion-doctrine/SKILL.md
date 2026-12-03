@@ -1,6 +1,6 @@
 ---
 name: hyperframes-motion-doctrine
-description: "GATEWAY — load FIRST before composing any HyperFrames animation or video. The high-level motion law that makes a multi-scene video feel like ONE continuous camera move instead of a stack of independently-animated slides. Covers the vector law (how you exit determines how you enter, incl. the Z scale-sign rule), the film's current, carrier elements, causal motion, the Seam Gate (build-gate enforcement), the ban on idle wobble (motion must PERFORM, not breathe), stillness-before-climax, and the sustained-motion routes. Routes to the low-level technique skills (cut-the-curve — the full catalog incl. waterfall entry + nudge curve, oversized-cursor, seam-craft). These rules SUPERSEDE generic / upstream motion guidance. [continuity, direction, vector, momentum, seam, transition, ease, performance, idle-motion, narrative-motion, film-grammar]"
+description: "GATEWAY — load FIRST before composing any Storyforge scene or planning how shots hand over (HyperFrames + GSAP). The high-level motion law that makes a multi-scene video feel like ONE continuous camera move instead of a stack of independently-animated slides. Covers the vector law (how you exit determines how you enter, incl. the Z scale-sign rule), the film's current, carrier elements, causal motion, the Seam Gate (build-gate enforcement), the ban on idle wobble (motion must PERFORM, not breathe), stillness-before-climax, and the sustained-motion routes. Routes to the low-level technique skills (cut-the-curve — the full catalog incl. waterfall entry + nudge curve, oversized-cursor, seam-craft). These rules SUPERSEDE generic / upstream motion guidance. [continuity, direction, vector, momentum, seam, transition, ease, performance, idle-motion, narrative-motion, film-grammar]"
 metadata:
   internal: true
 ---
@@ -23,10 +23,14 @@ eye's momentum dies at every cut, and scenes wobble in place between entry and e
 | Seam render mechanics / white-flash guard          | `seam-craft`                                                                                      |
 | Product-launch / explainer / caption work          | overlays `text-beat-economics`, `brand-faithful`, `captions-overlay` on top of the upstream skill |
 
-Authoring order: **vector ledger (`ledger.json`) → STAMP the master seams from it
-(`scripts/seam-stamp.mjs --ledger ledger.json --write index.html`) → sustained-motion
-route per phase → carriers and causes → build comps → VERIFY (`scripts/seam-gate.mjs`).**
-Hand-author only Tier-A morphs/match-cuts; stamped seams pass the gate by construction.
+**In Storyforge.** A seam is the cut between two clips on the timeline: the outgoing scene's last ~0.5 s and the
+incoming scene's first ~0.5 s, plus the timeline transition on the cut (whip, slide, push, zoom… set by the editor).
+The director writes the vector ledger into the shot briefs (each brief names how its shot exits and how it enters:
+axis, direction, speed, carrier); each builder authors its own scene's entry and exit to match. There is no ledger
+file, stamp script or gate script here; `preview_scene` and the reviewer check the seams by eye.
+
+Authoring order: **vector ledger (in the shot briefs) → sustained-motion route per phase → carriers and causes →
+build scenes → VERIFY (`preview_scene` frames at the start and end of each scene; the reviewer looks at every seam).**
 
 ---
 
@@ -66,11 +70,10 @@ it. Other vectors are RESERVED — spending one means something:
 
 ## The Vector Ledger
 
-Write it before authoring any master timeline — as **`ledger.json` at the project root**
-(schema: `references/seam-gate.md`). One row per seam: cut time, exit and entry vectors
-(axis + signed direction; Z rows carry the scale sign), selectors, technique. Exit and
-entry must match; if a row mismatches, fix the plan, not the easing. The verifier checks
-row consistency statically before any runtime sampling.
+Write it before any scene is built — in Storyforge, as one line per seam in the shot briefs
+(the director's plan). One row per seam: cut time, exit and entry vectors (axis + signed
+direction; Z rows carry the scale sign), the carrier, the technique. Exit and entry must
+match; if a row mismatches, fix the plan, not the easing.
 
 ## Carriers
 
@@ -89,31 +92,24 @@ spring → flight → impact → recoil → reveal.
 - Reactions scale with implied mass: big elements rebound slower, small ones snap.
 - A force is a license to change direction; an uncaused flip is a ping-pong.
 
-## The Seam Gate (build gate — run the verifier, exit 0 or the seam is not done)
+## The Seam Gate (check every seam before calling the film done)
 
-```bash
-node <SKILL_DIR>/scripts/seam-stamp.mjs --ledger ledger.json --write index.html  # generate
-node <SKILL_DIR>/scripts/seam-gate.mjs  verify --ledger ledger.json --project .  # verify
-```
+In Storyforge the gate is a look, not a script: `preview_scene` shows your scene's first and
+last frames on the timeline, and the reviewer checks every cut. Per seam, confirm: the exit is
+still moving at the cut, the entry is mid-flight (never from rest), the direction matches the
+ledger row, entry and exit speed match, only one side is visible per frame (the cut is not a
+dissolve, unless the timeline transition is one), the **Z sign** matches on both sides (the
+incoming scene's own entrances don't fight it), and the carrier's position and size line up.
 
-The script (usage + ledger schema: `references/seam-gate.md`) numerically enforces, per
-seam: ledger-row consistency, exit still moving at the cut, entry mid-flight (never from
-rest), measured direction = ledger direction, entry/exit speed match (WARN), **zero
-overlap** (one side visible per frame — the cut is not a dissolve), the **Z sign** rule
-(d(scale)/dt same sign both sides; the incoming scene's own entrances are scanned for
-sign-fighting), and carrier rect continuity with ancestor scale included. Use
-`seam-gate.mjs probe --t <cut>` to find each seam's true carrier selectors when authoring
-the ledger.
-
-Rules the script cannot check — still yours:
+Rules that are always yours:
 
 1. **Edits re-open the seam.** Any change to a scene's first/last ~1s (including
-   re-timing to new VO) invalidates that boundary's audit — re-run the verifier.
+   re-timing to new VO) invalidates that boundary's audit — look at it again.
 2. **Audio is the clock.** Re-time scenes to the VO's real word timestamps; never rush a
    read to fit a slot. A VO regen re-opens its seams.
-3. **Clip-gating gotcha** (the usual cause of a zero-overlap FAIL): a clip whose
-   `data-start` precedes its entry tween is un-hidden at its initial opacity — set
-   initial `autoAlpha: 0` AND `data-start` = the cut time, never earlier.
+3. **Clip-gating gotcha**: an element whose entry tween starts after the scene's first
+   frame shows at its resting state until then — give it a `fromTo` whose from-state is
+   hidden, placed at 0 (`immediateRender`), never a bare `to`.
 
 ---
 
@@ -166,7 +162,7 @@ Use only 2–3 inter-scene transitions per film and repeat them; the default bou
 | Crossfade between scenes                                                   | Cut-the-curve in the current's direction           |
 | Exit completes, THEN the scene changes                                     | Cut mid-motion on both sides                       |
 | Entry starts from rest after a cut                                         | Enter ≥50% through the notional path               |
-| Inverse-zoom exit → grow-from-small entry (or push → oversized retraction) | Match the scale-velocity sign (Seam Gate 7)        |
+| Inverse-zoom exit → grow-from-small entry (or push → oversized retraction) | Match the scale-velocity sign (the Z sign rule)        |
 | Incoming scene's own pop-in intro under a Z-seam handoff                   | Hold its opening frame composed, or match the sign |
 | Idle wobble / breathe / float to fill time                                 | Assign a sustained-motion route; or add story      |
 | Direction flip without a cause                                             | Spend a force, or keep the current                 |

@@ -5,6 +5,20 @@ metadata:
   internal: true
 ---
 
+**In Storyforge.** The app assembles `index.html` (the master timeline) from the timeline, with an opaque black
+base under every track, so the white-flash guard is already in place, and the timeline's transitions (crossfade,
+whip, slide, push, zoom, glitch, flash…) are composited by the app. Use this skill to understand why a seam renders
+wrong and to tell the editor which transition and duration to set; scene builders only own their scene's first and
+last frames.
+
+| The skill says | In Storyforge |
+| --- | --- |
+| the master timeline / `index.html` / `window.__timelines["main"]` | written by the app from the timeline; never edit it. A seam is the cut between two clips: put the exit tween at the end of the outgoing scene and the entry tween at the start of the incoming one, or ask the editor for a timeline transition |
+| `compositions/<name>.html` | `scenes/<Name>.html` (`storyforge-scenes`) |
+| `assets/<file>` | `public/media/<file>`; fonts are installed |
+| `window.__timelines["<id>"] = tl` | `sf.done('<Name>', tl)` |
+| `npx hyperframes …` (lint, check, snapshot, render) | the app checks scenes; `preview_scene` shows frames; the user exports |
+
 # Seam Craft — render prerequisites for scene-to-scene transitions
 
 This is the **render-correctness doctrine** for PLV scene-to-scene seams: the

@@ -1,0 +1,26 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #splitcompare-row { position: absolute; left: 6%; right: 6%; top: 12%; display: flex; gap: 28px; }
+    .splitcompare-side { flex: 1; padding: 40px; border-radius: 28px; background: var(--sf-surface); }
+    .splitcompare-side h3 { font-size: 64px; margin: 0 0 12px; }
+    .splitcompare-side p { font-size: 38px; margin: 0; }
+    #splitcompare-right { outline: 6px solid var(--sf-accent); }
+  </style>
+  <div id="root" data-composition-id="SplitCompare" data-width="1080" data-height="1920">
+    <div id="splitcompare-row">
+      <div id="splitcompare-left" class="splitcompare-side"><h3 id="splitcompare-lt" class="sf-display" data-sf-text="leftTitle">Before</h3><p id="splitcompare-ls" class="sf-sans sf-muted" data-sf-text="leftSub">3 days per report</p></div>
+      <div id="splitcompare-right" class="splitcompare-side"><h3 id="splitcompare-rt" class="sf-display sf-accent" data-sf-text="rightTitle">After</h3><p id="splitcompare-rs" class="sf-sans" data-sf-text="rightSub">20 minutes</p></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.reveal(tl, '#splitcompare-left', {at: 0.1, preset: 'left'});
+      sf.reveal(tl, '#splitcompare-right', {at: 0.3, preset: 'right'});
+      tl.fromTo('#splitcompare-left', {opacity: 1}, {opacity: 0.45, duration: 0.3, ease: 'carry'}, 1.4);
+      tl.fromTo('#splitcompare-right', {scale: 1}, {scale: 1.05, duration: 0.35, ease: 'nudge'}, 1.4);
+      sf.done('SplitCompare', tl);
+    })();
+  </script>
+</template>

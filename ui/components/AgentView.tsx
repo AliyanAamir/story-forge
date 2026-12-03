@@ -175,7 +175,8 @@ export function AgentView({a, agents, run, onClose, onRetry, onOpen, inline, onD
         const prev = out[out.length - 1];
         if (prev?.kind === 'steps') prev.steps.push(e);
         else out.push({kind: 'steps', steps: [e], i});
-      } else if (filter !== 'steps' || e.type === 'error' || e.type === 'restart') out.push({kind: 'event', e, i});
+      } else if ((e.type as string) === 'think') return;
+      else if (filter !== 'steps' || e.type === 'error' || e.type === 'restart') out.push({kind: 'event', e, i});
     });
     return out;
   }, [log, filter, query]);

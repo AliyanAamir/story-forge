@@ -1,0 +1,19 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #stamp-text { font-size: 150px; }
+  </style>
+  <div id="root" data-composition-id="Stamp" data-width="1080" data-height="1920">
+    <div class="sf-place sf-place-upper">
+      <div id="stamp-text" class="sf-stamp" data-sf-text="stamp">Approved</div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      tl.fromTo('#stamp-text', {scale: 2.4, opacity: 0, rotation: -14}, {scale: 1, opacity: 1, rotation: -6, duration: 0.22, ease: 'power4.in'}, 0.3);
+      tl.fromTo('#stamp-text', {y: 0}, {y: 6, duration: 0.08, ease: 'power1.out', yoyo: true, repeat: 1}, 0.52);
+      sf.done('Stamp', tl);
+    })();
+  </script>
+</template>

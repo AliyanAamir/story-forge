@@ -5,6 +5,9 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 
+import {syncKit} from './kit.mjs';
+import {checkFootage} from './footage.mjs';
+
 const exec = promisify(execFile);
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Projects folder; installs from before the Storyforge rename keep using ~/VideoStudio so nothing has to move.
@@ -13,8 +16,6 @@ const newRoot = path.join(os.homedir(), 'Storyforge');
 // STORYFORGE_PROJECTS points at another workspace (demos, tests) without touching the user's projects.
 export const projectsRoot = process.env.STORYFORGE_PROJECTS || (!fs.existsSync(newRoot) && fs.existsSync(legacyRoot) ? legacyRoot : newRoot);
 
-// shortcut: projects reuse the app's node_modules through a symlink; packaged builds point it at the unpacked copy (see electron-builder asarUnpack).
-export const depsDir = () => path.join(appRoot.replace('app.asar', 'app.asar.unpacked'), 'node_modules');
 
 export const listProjects = () =>
   fs.existsSync(projectsRoot)
@@ -62,21 +63,10 @@ export async function openProject(name) {
     p.title = name;
     writeProject(dir, p);
   }
-  // re-point the link when the app has moved (e.g. DMG -> /Applications); existsSync is false for a dangling link
-  const link = path.join(dir, 'node_modules');
-  let current = null;
-  try {
-    current = fs.readlinkSync(link);
-  } catch {}
-  if (current !== depsDir()) {
-    fs.rmSync(link, {force: true});
-    fs.symlinkSync(depsDir(), link, 'dir');
-  }
-  // src/ belongs to the app, so projects pick up renderer fixes (transitions etc.) on open
-  fs.cpSync(path.join(appRoot, 'template', 'src'), path.join(dir, 'src'), {recursive: true});
+  // kit/ belongs to the app (timeline runtime, scene kit, GSAP, fonts), so projects pick up fixes on open
+  syncKit(dir, listUserFontFiles(dir), readProject(dir).theme);
+  ensureGitignore(dir);
   for (const m of readProject(dir).media ?? []) if (m.type !== 'image' && (m.type === 'audio' || m.hasAudio)) waveform(dir, m.src.split('/').pop()).catch(() => {});
-  syncUserFonts(dir);
-  syncScenes(dir);
   if (!fs.existsSync(path.join(dir, '.git'))) {
     await git(dir, 'init', '-q');
     await commit(dir, 'Create project');
@@ -117,65 +107,66 @@ export async function versionFiles(dir, sha) {
 export async function restore(dir, sha) {
   if (!/^[0-9a-f]{4,40}$/.test(sha)) throw new Error('Bad version id');
   await git(dir, 'checkout', sha, '--', 'project.json', 'scenes');
-  syncScenes(dir);
   return commit(dir, `Restore ${sha}`);
 }
 
-// Imports a scene may use: react, remotion and installed Google Fonts. Anything else breaks the preview and the export.
-export function badImports(dir, name) {
-  const file = path.join(dir, 'scenes', `${name}.tsx`);
-  if (!fs.existsSync(file)) return [];
-  const mods = [...fs.readFileSync(file, 'utf8').matchAll(/(?:import|export)[^'"]*?from\s*['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1] ?? m[2]);
-  return [...new Set(mods)].filter((m) => {
-    if (m === 'react' || m === 'remotion' || m === 'react/jsx-runtime') return false;
-    if (/^\.\.\/src\/kit(\/(index|fonts|icons|captions))?$/.test(m)) return false; // the app's motion kit
-    const font = m.match(/^@remotion\/google-fonts\/([A-Za-z0-9]+)$/);
-    return !(font && fs.existsSync(path.join(depsDir(), '@remotion', 'google-fonts', 'dist', 'esm', `${font[1]}.mjs`)));
-  });
+// What git keeps out: the generated composition and caches.
+const IGNORE = ['index.html', '.cache/', 'out/', 'kit/', 'node_modules'];
+export function ensureGitignore(dir) {
+  const file = path.join(dir, '.gitignore');
+  const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trim()) : [];
+  const add = IGNORE.filter((l) => !have.includes(l));
+  if (add.length) fs.writeFileSync(file, [...have.filter(Boolean), ...add].join('\n') + '\n');
 }
 
-// scenes/index.ts is generated from the directory so agents never fight over it.
+// Scenes are HyperFrames sub-compositions: scenes/<Name>.html
+export const SCENE_EXT = '.html';
+export const sceneFile = (dir, name) => path.join(dir, 'scenes', `${name}${SCENE_EXT}`);
 export function syncScenes(dir) {
   const scenes = path.join(dir, 'scenes');
-  const names = fs.readdirSync(scenes).filter((f) => /^[A-Z]\w*\.tsx$/.test(f)).map((f) => f.slice(0, -4)).sort();
-  const next = names.map((n) => `export {default as ${n}} from './${n}';`).join('\n') || 'export {};';
-  const file = path.join(scenes, 'index.ts');
-  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8').trim() !== next) fs.writeFileSync(file, next + '\n');
-  return names;
+  if (!fs.existsSync(scenes)) return [];
+  return fs.readdirSync(scenes).filter((f) => /^[A-Za-z0-9]\w*\.html$/.test(f)).map((f) => f.slice(0, -5)).sort();
 }
+export const listScenes = syncScenes;
 
-export async function startPreview(dir) {
-  const {createServer} = await import('vite');
-  const react = (await import('@vitejs/plugin-react')).default;
-  const server = await createServer({
-    root: dir,
-    configFile: false,
-    cacheDir: path.join(dir, '.cache/vite'),
-    plugins: [react()],
-    logLevel: 'error',
-    clearScreen: false,
-    // one broken scene must not cover the whole editor; the preview shows it on that clip instead
-    server: {hmr: {overlay: false}, host: '127.0.0.1', port: 0, fs: {allow: [dir, fs.realpathSync(depsDir())]}, watch: {ignored: ['**/out/**', '**/.cache/**', '**/project.json']}},
-  });
-  await server.listen();
-  return {url: server.resolvedUrls.local[0], close: () => server.close()};
+// Problems in a scene file, each with what to do about it: HyperFrames' own lint plus Storyforge's rules
+// (local files only, the ids the app mounts it by, no clock or randomness).
+export async function checkScene(dir, name) {
+  const file = sceneFile(dir, name);
+  if (!fs.existsSync(file)) return [`scenes/${name}.html does not exist.`];
+  const src = fs.readFileSync(file, 'utf8');
+  const out = [];
+  if (!/^\s*<template[\s>]/i.test(src) || !/<\/template>\s*$/i.test(src)) out.push('Everything (style, markup, script) goes inside one <template>…</template>; anything outside it is dropped. Fix: wrap the whole file in <template>.');
+  if (!new RegExp(`<div[^>]*\\bid=["']root["'][^>]*data-composition-id=["']${name}["']|<div[^>]*data-composition-id=["']${name}["'][^>]*\\bid=["']root["']`).test(src)) out.push(`The scene root must be <div id="root" data-composition-id="${name}" ...>. Fix: use exactly that id and composition id.`);
+  if (!new RegExp(`sf\\.done\\(\\s*['"]${name}['"]|__timelines\\[\\s*['"]${name}['"]\\s*\\]\\s*=`).test(src)) out.push(`The timeline is never registered as "${name}". Fix: end the script with sf.done('${name}', tl).`);
+  for (const m of src.matchAll(/<script[^>]*\ssrc=["']([^"']+)["']/gi)) out.push(`Remove <script src="${m[1]}">: GSAP, its plugins and the kit (window.sf) are already loaded for every scene.`);
+  for (const m of src.matchAll(/(?:src|href)=["'](https?:)?\/\/[^"']+["']|url\(\s*["']?https?:\/\/[^)]+\)/gi)) out.push(`No network files (${m[0].slice(0, 60)}). Fix: use files in public/ (public/media/...) or draw it with HTML/CSS/SVG.`);
+  if (/Math\.random\s*\(/.test(src)) out.push('Math.random() makes every render different. Fix: sf.rand(seed) (seeded).');
+  if (/Date\.now\s*\(|new Date\s*\(|performance\.now\s*\(/.test(src)) out.push('No clock: every frame must come from timeline time. Fix: remove Date/performance and drive it from the timeline.');
+  if (/setTimeout|setInterval|requestAnimationFrame/.test(src)) out.push('No timers: the timeline is seeked frame by frame. Fix: put the motion on the GSAP timeline.');
+  if (/repeat\s*:\s*-1/.test(src)) out.push('repeat: -1 never ends. Fix: a finite repeat (Math.floor(duration / cycle) - 1).');
+  if (/\.play\(\)/.test(src)) out.push('Never call play(): the timeline is paused and seeked by the renderer.');
+  if (/@keyframes|animation\s*:/.test(src)) out.push('CSS animations do not follow the timeline. Fix: animate with GSAP on the scene timeline.');
+  out.push(...checkFootage(src));
+  try {
+    const {lintHyperframeHtml} = await import('@hyperframes/lint');
+    const r = await lintHyperframeHtml(src, {filePath: `scenes/${name}.html`, isSubComposition: true});
+    for (const f of r.findings ?? []) if (f.severity === 'error') out.push(`${f.message}${f.fixHint ? ` Fix: ${f.fixHint}` : ''}`);
+  } catch {}
+  return out;
 }
+// A scene file under a new name: its composition id and timeline key follow the file name.
+export const renameScene = (src, from, to) => src
+  .replace(new RegExp(`(data-composition-id=["'])${from}(["'])`, 'g'), `$1${to}$2`)
+  .replace(new RegExp(`(sf\\.done\\(\\s*['"])${from}(['"])`, 'g'), `$1${to}$2`)
+  .replace(new RegExp(`(__timelines\\[\\s*['"])${from}(['"]\\s*\\])`, 'g'), `$1${to}$2`);
+// kept for callers that still ask: an HTML scene has no imports
+export const badImports = () => [];
 
-// ffmpeg: a full build ships with the app (ffmpeg-static, ~480 filters) so every Mac gets scene analysis,
-// loudness, filters and encoders without Homebrew. Remotion's compositor build is minimal (~50 filters) and is
-// only the fallback; ffprobe comes from the compositor. STORYFORGE_FFMPEG overrides for debugging.
-const compositor = path.join(depsDir(), '@remotion', `compositor-${process.platform}-${process.arch}`);
-const fullFfmpeg = (() => {
-  const own = path.join(depsDir(), 'ffmpeg-static', 'ffmpeg');
-  return [process.env.STORYFORGE_FFMPEG, own, '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'].find((p) => p && fs.existsSync(p));
-})();
-export const ffmpegPath = () => fullFfmpeg ?? path.join(compositor, 'ffmpeg');
-export const ff = (bin, args, opts = {}) => {
-  if (bin === 'ffmpeg' && fullFfmpeg) return exec(fullFfmpeg, args, opts);
-  return fs.existsSync(path.join(compositor, bin))
-    ? exec(path.join(compositor, bin), args, {...opts, env: {...process.env, DYLD_LIBRARY_PATH: compositor}})
-    : exec(bin, args, opts);
-};
+// ffmpeg (ffmpeg-static, a full build) and ffprobe (@ffprobe-installer) ship with the app, see core/engine-env.mjs.
+export {ffmpegPath, ffprobePath} from './engine-env.mjs';
+import {ffmpegPath as ffmpegBin, ffprobePath as ffprobeBin} from './engine-env.mjs';
+export const ff = (bin, args, opts = {}) => exec(bin === 'ffmpeg' ? ffmpegBin() : bin === 'ffprobe' ? ffprobeBin() : bin, args, opts);
 
 export async function probe(file) {
   const {stdout} = await ff('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file]);
@@ -229,7 +220,7 @@ export async function extractFrames(dir, src, {frames = [], seconds = [], width,
 }
 
 // Whole-source peaks (PEAKS_PER_SEC per second, 0-1); the timeline crops them to the clip's trim and speed.
-// Remotion's ffmpeg has no showwavespic filter, so decode low-rate PCM and take peaks here.
+// Decode low-rate PCM and take peaks here (cheaper than a waveform image).
 export const PEAKS_PER_SEC = 50;
 export async function waveform(dir, name) {
   const out = path.join(dir, '.cache', 'waves', `${name}.json`);
@@ -288,14 +279,16 @@ export function dropReference(dir, file) {
   fs.rmSync(path.join(refs, path.basename(file).replace(/\W+/g, '_')), {recursive: true, force: true});
 }
 
-export async function fetchReference(dir, url) {
+export const COOKIE_BROWSERS = ['chrome', 'safari', 'firefox', 'brave', 'edge', 'arc'];
+// cookiesFrom: read the user's own browser login (Instagram blocks most downloads without one); off unless asked
+export async function fetchReference(dir, url, {cookiesFrom} = {}) {
   if (!/^https?:\/\//.test(url)) throw new Error('Not a link');
   const bin = await ytdlp();
   const out = path.join(dir, '.cache', 'refs', `${Date.now().toString(36)}.mp4`);
   fs.mkdirSync(path.dirname(out), {recursive: true});
   try {
     // --write-info-json keeps the post's track, artist and caption next to the video for Scout
-    await exec(bin, ['-q', '--no-playlist', '-f', 'mp4/bv*+ba/b', '--merge-output-format', 'mp4', '--write-info-json', '--no-write-playlist-metafiles', '--ffmpeg-location', ffmpegPath(), '-o', out, url], {timeout: 180000});
+    await exec(bin, ['-q', '--no-playlist', '-f', 'mp4/bv*+ba/b', '--merge-output-format', 'mp4', '--write-info-json', '--no-write-playlist-metafiles', '--ffmpeg-location', ffmpegBin(), ...(COOKIE_BROWSERS.includes(cookiesFrom) ? ['--cookies-from-browser', cookiesFrom] : []), '-o', out, url], {timeout: 180000});
   } catch (e) {
     throw new Error(`Could not download the ${platformOf(url)} video: ${String(e.stderr || e.message).split('\n').find(Boolean)}`);
   }
@@ -351,17 +344,17 @@ export function removeUserFont(file) {
   const f = path.join(userFontsDir(), path.basename(String(file)));
   if (FONT_EXT.test(f)) fs.rmSync(f, {force: true});
 }
-export function syncUserFonts(dir) {
+// The user's fonts (Space → Fonts) copied into the project's public/fonts; kit/fonts.css gets an @font-face for each.
+export function listUserFontFiles(dir) {
   const fonts = listUserFonts();
-  const pub = path.join(dir, 'public', 'fonts');
-  if (fonts.length) fs.mkdirSync(pub, {recursive: true});
-  for (const f of fonts) {
-    const to = path.join(pub, f.file);
-    if (!fs.existsSync(to) || fs.statSync(to).size !== f.size) fs.copyFileSync(path.join(userFontsDir(), f.file), to);
+  if (dir) {
+    const pub = path.join(dir, 'public', 'fonts');
+    if (fonts.length) fs.mkdirSync(pub, {recursive: true});
+    for (const f of fonts) {
+      const to = path.join(pub, f.file);
+      if (!fs.existsSync(to) || fs.statSync(to).size !== f.size) fs.copyFileSync(path.join(userFontsDir(), f.file), to);
+    }
   }
-  const list = fonts.map((f) => ({name: f.name, file: `fonts/${f.file}`}));
-  const file = path.join(dir, 'src', 'userfonts.ts');
-  const body = `// Written by Storyforge when the project opens: the fonts you added in Space → Fonts (files in public/fonts).\nexport default ${JSON.stringify(list)} as {name: string; file: string}[];\n`;
-  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== body) fs.writeFileSync(file, body);
-  return list;
+  return fonts.map((f) => ({name: f.name, file: `fonts/${f.file}`}));
 }
+export const syncUserFonts = (dir) => listUserFontFiles(dir);

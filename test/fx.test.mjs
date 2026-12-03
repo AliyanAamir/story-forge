@@ -62,3 +62,28 @@ test('the Visual Director exists, runs on Opus and gets routed skills', () => {
   assert.equal(MODELS.visual, 'claude-opus-5-5');
   assert.ok(skillsFor('visual').includes('motion-design'));
 });
+
+test('punch, streak and glow validate; streak and glow need a position', () => {
+  let p = T.emptyProject({fps: 30, width: 1080, height: 1920});
+  ({project: p} = T.addClip(p, {type: 'video', src: 'media/a.mp4', start: 0, duration: 60}));
+  const id = p.clips[0].id;
+  const ok = T.updateClip(p, id, {fx: [{type: 'impact', style: 'punch', at: 0, frames: 12, amount: 0.06}, {type: 'streak', at: 2, frames: 10, y: 1600}, {type: 'glow', at: 5, frames: 30, x: 540, y: 960, radius: 300}]});
+  assert.equal((ok.project ?? ok).clips[0].fx.length, 3);
+  assert.throws(() => T.updateClip(p, id, {fx: [{type: 'streak', at: 0, frames: 10}]}), /position/);
+  assert.throws(() => T.updateClip(p, id, {fx: [{type: 'impact', style: 'mono', at: 0, frames: 12}]}), /1-8/);
+  assert.throws(() => T.updateClip(p, id, {fx: [{type: 'impact', style: 'punch', at: 0, frames: 8, amount: 0.5}]}), /amount/);
+});
+
+test('the Visual Director can place flat text and text behind the subject', async () => {
+  const {Studio} = await import('../core/studio.mjs');
+  const names = Studio.prototype.visualTools.call({project: T.emptyProject({fps: 30, width: 1080, height: 1920}), behindTool: Studio.prototype.behindTool}, {name: 'Visual Director'}).map((t) => t.name);
+  for (const n of ['title_text', 'text_behind_subject', 'title_3d']) assert.ok(names.includes(n), n);
+  for (const n of ['title_text', 'text_behind_subject']) assert.ok(PERSONAS.visual.includes(n), n);
+});
+
+test('behind text takes a weight, a horizontal offset and a pop', () => {
+  let p = T.emptyProject({fps: 30, width: 1080, height: 1920});
+  ({project: p} = T.addClip(p, {type: 'video', src: 'media/a.mp4', start: 0, duration: 120}));
+  const r = T.behindSubject(p, p.clips[0].id, {src: 'media/a-subject.webm', sourceDuration: 120}, {text: 'AI?', start: 105, duration: 15, font: 'Archivo', fontWeight: 800, x: 250, y: 300, fadeIn: 4, transition: 'zoom'});
+  assert.deepEqual([r.text.font, r.text.fontWeight, r.text.x, r.text.y, r.text.fadeIn, r.text.transition, r.text.start], ['Archivo', 800, 250, 300, 4, 'zoom', 105]);
+});

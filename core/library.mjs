@@ -134,3 +134,44 @@ export async function syncLibrary({onProgress = () => {}, concurrency = 4} = {})
   fs.writeFileSync(libraryFile, JSON.stringify(out, null, 1));
   return out.length;
 }
+
+// ---- preset search for agents: the user's saved presets, the shipped presets and the synced library, ranked ----
+const STOP = new Set('the and for with that this from into your you are not but all any can its use using make made video videos reel reels style look like want need some very about'.split(' '));
+const words = (s) => new Set((String(s ?? '').toLowerCase().match(/[a-z0-9][a-z0-9-]{1,}/g) ?? []).filter((w) => !STOP.has(w)).map((w) => w.replace(/(ies|es|s|ing|ed)$/, '')));
+
+// every preset an agent may pick: {key, title, source: saved|shipped|library, summary, categories, format, creator, prompt, thumb}
+export function allPresets() {
+  let shipped = [];
+  let synced = [];
+  try {
+    shipped = JSON.parse(fs.readFileSync(path.join(appRoot, 'presets', 'presets.json'), 'utf8'));
+  } catch {}
+  try {
+    synced = fs.existsSync(libraryFile) ? JSON.parse(fs.readFileSync(libraryFile, 'utf8')) : [];
+  } catch {}
+  const row = (i, source) => ({key: i.id, title: i.title, source, summary: i.summary ?? String(i.prompt ?? '').split('\n')[0].slice(0, 220), categories: i.categories ?? [], format: i.format ?? '', creator: i.creator ?? '', prompt: i.prompt ?? '', thumb: fs.existsSync(thumbFile(i.id)) ? thumbFile(i.id) : null});
+  return [...readRefs().map((r) => row(r, 'saved')), ...shipped.map((p) => row(p, 'shipped')), ...synced.filter((s) => s.prompt).map((s) => row(s, 'library'))];
+}
+
+// Rank presets by how well they match a description. Free (no model), so agents can search as often as they like.
+export function findPresets(query, {limit = 8, source} = {}) {
+  const q = words(query);
+  const lower = String(query ?? '').toLowerCase();
+  if (!q.size) return [];
+  const hits = (text) => [...words(text)].filter((w) => q.has(w)).length;
+  const seen = new Set();
+  return allPresets()
+    .filter((p) => (!source || p.source === source) && !seen.has(p.title.toLowerCase()) && seen.add(p.title.toLowerCase()))
+    .map((p) => {
+      const named = lower.includes(p.title.toLowerCase());
+      const score = (named ? 50 : 0) + hits(p.title) * 4 + hits(p.categories.join(' ')) * 3 + hits(`${p.summary} ${p.format}`) * 2 + Math.min(6, hits(p.prompt.slice(0, 1500))) + (p.source === 'saved' ? 1 : 0);
+      return {p, score};
+    })
+    .filter((x) => x.score >= 3)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({p, score}) => ({title: p.title, source: p.source, summary: p.summary, categories: p.categories, format: p.format || undefined, by: p.creator || undefined, hasThumb: !!p.thumb, score}));
+}
+
+// One preset by title (case-insensitive), from any source.
+export const readPreset = (title) => allPresets().find((p) => p.title.toLowerCase() === String(title).trim().toLowerCase()) ?? null;

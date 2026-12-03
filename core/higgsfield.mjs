@@ -351,7 +351,7 @@ export class Higgsfield {
 
 // What agents are told when Higgsfield is live (appended to the system prompt of roles that may generate).
 export const HIGGSFIELD_RULES = (status) => `Higgsfield is connected (the higgsfield tools): AI image, video and audio generation on the user's own account${status.credits != null ? `, ${status.credits} credits left` : ''}.
-- Use it when the video needs footage or art that the project does not have and code cannot draw well: cinematic b-roll, characters, real-looking products in scenes, keyframes for a story, AI voice or music. Designed text, charts, UI and kinetic type stay Remotion motion graphics.
+- Use it when the video needs footage or art that the project does not have and code cannot draw well: cinematic b-roll, characters, real-looking products in scenes, keyframes for a story, AI voice or music. Designed text, charts, UI and kinetic type stay HyperFrames motion graphics.
 - It spends real credits. Before a job of more than ~3 generations, quote the cost (get_cost: true on one call, or the model's listed price) and ask the user with ask_user before producing the rest. Small single generations the user asked for need no extra question.
 - Lock a look first (a style/character reference image) and pass it as a reference to every later shot, so the style stays consistent; check every result before using it and regenerate the bad ones.
 - Wait for jobs with the job tools, then import_generation each result you use, and place it with add_clip (or name its src in a create_motion_graphic brief). Never leave generated media only as a URL.

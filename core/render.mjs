@@ -1,153 +1,189 @@
+// Export and stills with the HyperFrames producer (@hyperframes/producer), in process.
+// index.html is composed from project.json first (core/compose.mjs); the producer seeks it frame by frame in the
+// headless Chrome shipped with the app (vendor/chrome) and encodes with the bundled ffmpeg. No network, no CLI.
 import path from 'node:path';
 import fs from 'node:fs';
-import {bundle} from '@remotion/bundler';
-import {makeCancelSignal, renderMedia, renderStill, selectComposition} from '@remotion/renderer';
+import os from 'node:os';
+import {execFile, execFileSync} from 'node:child_process';
+import {promisify} from 'node:util';
+import {composeProject} from './compose.mjs';
+import {syncKit} from './kit.mjs';
+import {ffmpegPath, ffprobePath, chromePath} from './engine-env.mjs';
+import {listUserFontFiles} from './project.mjs';
 
-// The bundle links to the project's media instead of copying it (media can be gigabytes),
-// and is deleted after the render: every render used to leave a full copy of the media in the temp folder.
-export const prepare = async (dir, project) => {
-  const serveUrl = await bundle({entryPoint: path.join(dir, 'src/index.ts'), publicDir: path.join(dir, 'public'), symlinkPublicDir: true});
-  const inputProps = {project};
-  try {
-    const composition = await selectComposition({serveUrl, id: 'Video', inputProps, timeoutInMilliseconds: TIMEOUT, chromiumOptions});
-    return {serveUrl, inputProps, composition};
-  } catch (e) {
-    release({serveUrl});
-    throw e;
-  }
-};
-export const release = ({serveUrl} = {}) => {
-  if (serveUrl && !/^https?:/.test(serveUrl)) fs.rmSync(serveUrl, {recursive: true, force: true});
-};
-
-// Phone footage is often HEVC with a keyframe every few seconds, so a frame that stacks several videos
-// (freeze-frames seek far from the playing video) can take well over Remotion's 30s default to decode.
-export const TIMEOUT = 5 * 60 * 1000;
-// Draw with the GPU: headless Chrome otherwise paints blur, filters and SVG on the CPU (10x+ slower for designed scenes).
-const chromiumOptions = {gl: 'angle'};
+const run = promisify(execFile);
+let producer = null;
+const hf = async () => (producer ??= await import('@hyperframes/producer'));
 
 // Export formats. crf by quality where the codec supports it (lower = better).
 export const FORMATS = {
-  mp4: {label: 'MP4 · H.264', note: 'Plays everywhere', codec: 'h264', ext: 'mp4', crf: {high: 16, standard: 20, small: 26}},
-  hevc: {label: 'MP4 · HEVC', note: 'Same quality, about half the size', codec: 'h265', ext: 'mp4', crf: {high: 20, standard: 24, small: 30}},
-  prores: {label: 'MOV · ProRes 422', note: 'For Final Cut, Premiere, Resolve', codec: 'prores', ext: 'mov'},
-  webm: {label: 'WebM · VP9', note: 'For websites', codec: 'vp9', ext: 'webm', crf: {high: 24, standard: 31, small: 40}},
-  gif: {label: 'GIF', note: 'Loops in chats and docs, 15 fps', codec: 'gif', ext: 'gif', everyNthFrame: 2},
-  mp3: {label: 'MP3', note: 'Audio only', codec: 'mp3', ext: 'mp3', audio: true},
-  wav: {label: 'WAV', note: 'Audio only, lossless', codec: 'wav', ext: 'wav', audio: true},
+  mp4: {label: 'MP4 · H.264', note: 'Plays everywhere', ext: 'mp4', hf: 'mp4', crf: {high: 16, standard: 20, small: 26}},
+  hevc: {label: 'MP4 · HEVC', note: 'Same quality, about half the size', ext: 'mp4', hf: 'mp4', hevc: {high: 20, standard: 24, small: 30}},
+  prores: {label: 'MOV · ProRes 422', note: 'For Final Cut, Premiere, Resolve', ext: 'mov', hf: 'mov'},
+  webm: {label: 'WebM · VP9', note: 'For websites', ext: 'webm', hf: 'webm', crf: {high: 24, standard: 31, small: 40}},
+  gif: {label: 'GIF', note: 'Loops in chats and docs, 15 fps', ext: 'gif', hf: 'gif'},
+  mp3: {label: 'MP3', note: 'Audio only', ext: 'mp3', audio: true},
+  wav: {label: 'WAV', note: 'Audio only, lossless', ext: 'wav', audio: true},
 };
 export const SCALES = [0.5, 1, 1.5, 2];
 export const QUALITIES = ['high', 'standard', 'small'];
 
-// Resolves with p, or rejects with "Export stopped" as soon as signal aborts.
-const untilAborted = (p, signal) => !signal ? p : new Promise((resolve, reject) => {
-  if (signal.aborted) return reject(new Error('Export stopped'));
-  const stop = () => reject(new Error('Export stopped'));
-  signal.addEventListener('abort', stop, {once: true});
-  p.then((v) => (signal.removeEventListener('abort', stop), resolve(v)), (e) => (signal.removeEventListener('abort', stop), reject(e)));
-});
+const ffmpeg = (args, opts = {}) => run(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', ...args], {maxBuffer: 1 << 26, ...opts});
+// a source frame as a still (transition rolls past the media's ends)
+const extract = (src, seconds, out) => {
+  try {
+    execFileSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(Math.max(0, seconds)), '-i', src, '-frames:v', '1', '-q:v', '3', out], {stdio: 'ignore'});
+  } catch {}
+};
 
-export async function renderProject(dir, project, {onProgress = () => {}, signal, format = 'mp4', scale = 1, quality = 'standard'} = {}) {
+// Writes the composition the producer renders: <dir>/<entry>, next to project.json so its paths resolve.
+export function prepare(dir, project, {entry = 'index.html'} = {}) {
+  syncKit(dir, listUserFontFiles(dir), project.theme);
+  const r = composeProject(dir, project, {extract});
+  const file = path.join(dir, entry);
+  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== r.html) fs.writeFileSync(file, r.html);
+  return {entry, frames: r.frames};
+}
+
+async function job(cfg) {
+  const {createRenderJob, resolveConfig} = await hf();
+  return createRenderJob({
+    hdrMode: 'force-sdr',
+    strictness: 'best-effort',
+    producerConfig: resolveConfig({chromePath: chromePath(), browserGpuMode: 'hardware', enableBrowserPool: true}),
+    logger: quietLogger,
+    ...cfg,
+  });
+}
+const quietLogger = {debug() {}, info() {}, warn(...a) { if (process.env.STORYFORGE_DEBUG) console.warn('[hf]', ...a); }, error(...a) { console.error('[hf]', ...a); }, child() { return quietLogger; }};
+
+// One render job to outPath. onJob(job) sees progress.
+async function execute(dir, cfg, outPath, {signal, onJob} = {}) {
+  const {executeRenderJob, RenderCancelledError} = await hf();
+  const j = await job(cfg);
+  try {
+    await executeRenderJob(j, dir, outPath, (jj) => onJob?.(jj), signal);
+  } catch (e) {
+    if (signal?.aborted || e instanceof RenderCancelledError) throw new Error('Export stopped');
+    throw e;
+  }
+  return j;
+}
+
+const STAGE = {capture: 'rendering', encode: 'encoding', assemble: 'muxing'};
+
+// motionBlur: HyperFrames' sub-frame motion blur (several moments inside each frame's shutter, averaged): slower,
+// smoother on fast moves.
+export async function renderProject(dir, project, {onProgress = () => {}, signal, format = 'mp4', scale = 1, quality = 'standard', motionBlur = false} = {}) {
   const f = FORMATS[format];
   if (!f) throw new Error(`Unknown format ${format}`);
   if (!SCALES.includes(scale)) throw new Error('Unsupported resolution');
   if (!QUALITIES.includes(quality)) throw new Error('Unsupported quality');
   if (signal?.aborted) throw new Error('Export stopped');
   onProgress({progress: 0, stage: 'preparing'});
-  // bundling can take a while and cannot be interrupted: on cancel, stop waiting at once and clean up when it lands
-  const preparing = prepare(dir, project);
-  let prepared;
-  try {
-    prepared = await untilAborted(preparing, signal);
-  } catch (e) {
-    if (signal?.aborted) preparing.then(release, () => {});
-    throw e;
-  }
-  const {serveUrl, inputProps, composition} = prepared;
-  let outputLocation;
-  try {
-  // stopped while bundling: never start the browser
-  if (signal?.aborted) throw new Error('Export stopped');
+  const {entry, frames: total} = prepare(dir, project);
   fs.mkdirSync(path.join(dir, 'out'), {recursive: true});
-  outputLocation = path.join(dir, 'out', `${(project.title || 'video').replace(/[^\w-]+/g, '-')}-${Date.now()}.${f.ext}`);
-  const {cancelSignal, cancel} = makeCancelSignal();
-  signal?.addEventListener('abort', () => cancel(), {once: true});
-  // the render itself is raced too, so a cancel answers right away even if Chrome takes a moment to wind down
-  await untilAborted(renderMedia({
-    composition,
-    serveUrl,
-    inputProps,
-    codec: f.codec,
-    outputLocation,
-    cancelSignal,
-    timeoutInMilliseconds: TIMEOUT,
-    chromiumOptions,
-    onProgress: ({progress, renderedFrames, encodedFrames, stitchStage}) => onProgress({progress, rendered: renderedFrames, encoded: encodedFrames, total: composition.durationInFrames, stage: stitchStage === 'muxing' ? 'muxing' : 'rendering'}),
-    ...(!f.audio && {scale}),
-    ...(f.crf && {crf: f.crf[quality]}),
-    ...(f.codec === 'prores' && {proResProfile: 'standard'}),
-    ...(f.everyNthFrame && {everyNthFrame: f.everyNthFrame}),
-  }), signal);
-  return outputLocation;
-  } catch (e) {
-    if (signal?.aborted) {
-      if (outputLocation) fs.rmSync(outputLocation, {force: true});
-      throw new Error('Export stopped');
+  const out = path.join(dir, 'out', `${(project.title || 'video').replace(/[^\w-]+/g, '-')}-${Date.now()}.${f.ext}`);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-render-'));
+  try {
+    if (f.audio) {
+      // render a silent-video mp4 at the lowest cost, then keep only its audio
+      const tmp = path.join(work, 'a.mp4');
+      await execute(dir, {fps: project.fps, quality: 'draft', format: 'mp4', entryFile: entry}, tmp, {signal, onJob: (j) => onProgress({progress: (j.progress ?? 0) / 100 * 0.95, rendered: Math.round(((j.progress ?? 0) / 100) * total), total, stage: 'rendering'})});
+      await ffmpeg(['-i', tmp, '-vn', ...(format === 'mp3' ? ['-c:a', 'libmp3lame', '-q:a', '2'] : ['-c:a', 'pcm_s16le']), out]);
+    } else {
+      const raw = f.hevc || scale !== 1 ? path.join(work, `r.${f.ext}`) : out;
+      const cfg = {
+        fps: format === 'gif' ? 15 : project.fps,
+        quality: quality === 'small' ? 'standard' : 'high',
+        format: f.hf,
+        entryFile: entry,
+        ...(f.crf && {crf: f.crf[quality]}),
+        ...(f.hevc && {crf: 12}),
+        ...(format === 'prores' && {proresProfile: '422'}),
+        ...(format === 'gif' && {gifLoop: 0}),
+        ...(motionBlur && {motionBlur: {samplesPerFrame: quality === 'high' ? 12 : 8, shutterAngle: 180}}),
+      };
+      await execute(dir, cfg, raw, {signal, onJob: (j) => onProgress({progress: ((j.progress ?? 0) / 100) * (raw === out ? 1 : 0.9), rendered: Math.round(((j.progress ?? 0) / 100) * total), total, stage: STAGE[j.stageProgress?.stage] ?? 'rendering'})});
+      if (raw !== out) {
+        onProgress({progress: 0.92, rendered: total, total, stage: 'encoding'});
+        const vf = scale !== 1 ? ['-vf', `scale=${Math.round((project.width * scale) / 2) * 2}:${Math.round((project.height * scale) / 2) * 2}:flags=lanczos`] : [];
+        const v = f.hevc ? ['-c:v', 'libx265', '-crf', String(f.hevc[quality]), '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p']
+          : format === 'mp4' ? ['-c:v', 'libx264', '-crf', String(f.crf[quality]), '-pix_fmt', 'yuv420p']
+          : format === 'webm' ? ['-c:v', 'libvpx-vp9', '-crf', String(f.crf[quality]), '-b:v', '0']
+          : format === 'prores' ? ['-c:v', 'prores_ks', '-profile:v', '2']
+          : [];
+        await ffmpeg(['-i', raw, ...vf, ...v, ...(format === 'gif' ? [] : ['-c:a', 'copy']), ...(f.ext === 'mp4' ? ['-movflags', '+faststart'] : []), out]);
+      }
     }
+    onProgress({progress: 1, rendered: total, total, stage: 'done'});
+    return out;
+  } catch (e) {
+    fs.rmSync(out, {force: true});
+    if (signal?.aborted) throw new Error('Export stopped');
     throw e;
   } finally {
-    release(prepared);
+    fs.rmSync(work, {recursive: true, force: true});
   }
 }
+
+// One frame of the timeline as a full-size PNG.
+async function frameToPng(dir, project, entry, frame, file) {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-still-'));
+  try {
+    const t = frame / project.fps;
+    await execute(dir, {fps: project.fps, quality: 'high', format: 'png-sequence', entryFile: entry, range: {startSeconds: t, endSeconds: t + 1 / project.fps}}, work);
+    const png = fs.readdirSync(work).filter((f) => f.endsWith('.png')).sort()[0];
+    if (!png) throw new Error(`No frame rendered at ${frame}`);
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.copyFileSync(path.join(work, png), file);
+    return file;
+  } finally {
+    fs.rmSync(work, {recursive: true, force: true});
+  }
+}
+const clampFrame = (project, f) => Math.max(0, Math.min(Math.round(f), Math.max(0, project.frames ?? Infinity)));
+const toImage = async (png, out, width, jpeg) => ffmpeg(['-i', png, ...(width ? ['-vf', `scale=${Math.round(width / 2) * 2}:-2:flags=lanczos`] : []), ...(jpeg ? ['-q:v', '4'] : []), out]);
 
 // Frames for the reviewer: start, middle and end of each clip, written to .cache/frames/<Scene>-<n>.png
 export async function renderClipFrames(dir, project, clips) {
-  const prepared = await prepare(dir, project);
-  const {serveUrl, inputProps, composition} = prepared;
+  const {entry} = prepare(dir, project);
   const outDir = path.join(dir, '.cache', 'frames');
   fs.mkdirSync(outDir, {recursive: true});
-  try {
-    for (const c of clips) {
-      const frames = [c.start + 5, c.start + Math.floor(c.duration / 2), c.start + c.duration - 3].map((f) => Math.min(Math.max(f, c.start), c.start + c.duration - 1));
-      for (const [i, frame] of frames.entries()) {
-        await renderStill({composition, serveUrl, inputProps, frame, output: path.join(outDir, `${c.scene}-${i + 1}.png`), scale: 0.5, timeoutInMilliseconds: TIMEOUT, chromiumOptions});
-      }
+  for (const c of clips) {
+    const frames = [c.start + 5, c.start + Math.floor(c.duration / 2), c.start + c.duration - 3].map((f) => Math.min(Math.max(f, c.start), c.start + c.duration - 1));
+    for (const [i, frame] of frames.entries()) {
+      const tmp = path.join(outDir, `.${c.scene}-${i + 1}.full.png`);
+      await frameToPng(dir, project, entry, frame, tmp);
+      await toImage(tmp, path.join(outDir, `${c.scene}-${i + 1}.png`), project.width / 2);
+      fs.rmSync(tmp, {force: true});
     }
-  } finally {
-    release(prepared);
   }
 }
 
-// Stills at given timeline frames for agents that check their own cut: small JPEGs, one bundle for all.
-export async function renderStills(dir, project, frames, {width = 360, prepared, sub = 'watch'} = {}) {
-  const own = !prepared;
-  const p = prepared ?? (await prepare(dir, project));
-  const {serveUrl, inputProps, composition} = p;
-  try {
+// Stills at given timeline frames for agents that check their own cut: small JPEGs.
+export async function renderStills(dir, project, frames, {width = 360, sub = 'watch'} = {}) {
+  const {entry} = prepare(dir, project);
   // each caller gets its own folder: parallel builders and the editor must not wipe each other's frames
   const outDir = path.join(dir, '.cache', sub.replace(/[^\w-]/g, '_'));
   fs.rmSync(outDir, {recursive: true, force: true});
   fs.mkdirSync(outDir, {recursive: true});
-  const scale = Math.min(1, width / project.width);
   const out = [];
   for (const frame of frames) {
     const file = path.join(outDir, `f${String(frame).padStart(6, '0')}.jpeg`);
-    await renderStill({composition, serveUrl, inputProps, frame, output: file, scale, imageFormat: 'jpeg', jpegQuality: 70, timeoutInMilliseconds: TIMEOUT, chromiumOptions});
+    const tmp = path.join(outDir, `.f${frame}.png`);
+    await frameToPng(dir, project, entry, clampFrame(project, frame), tmp);
+    await toImage(tmp, file, Math.min(project.width, width), true);
+    fs.rmSync(tmp, {force: true});
     out.push({frame, file});
   }
   return out;
-  } finally {
-    if (own) release(p);
-  }
 }
 
 // One full-size PNG of the timeline at `frame` (graphics, captions and grade included): thumbnails and cover images.
 export async function exportStill(dir, project, frame, file) {
-  const p = await prepare(dir, project);
-  try {
-    await renderStill({composition: p.composition, serveUrl: p.serveUrl, inputProps: p.inputProps, frame, output: file, imageFormat: 'png', timeoutInMilliseconds: TIMEOUT, chromiumOptions});
-    return file;
-  } finally {
-    release(p);
-  }
+  const {entry} = prepare(dir, project);
+  return frameToPng(dir, project, entry, frame, file);
 }
+
+export {ffprobePath};

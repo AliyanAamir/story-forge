@@ -1,0 +1,1714 @@
+{
+ "Anton": [
+  {
+   "weight": 400,
+   "file": "Anton/5f6dede79f.woff2"
+  }
+ ],
+ "Bebas Neue": [
+  {
+   "weight": 400,
+   "file": "BebasNeue/2b4f199f24.woff2"
+  }
+ ],
+ "League Gothic": [
+  {
+   "weight": 400,
+   "file": "LeagueGothic/b705b6b337.woff2"
+  }
+ ],
+ "Oswald": [
+  {
+   "weight": 200,
+   "file": "Oswald/70d7df422c.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Oswald/70d7df422c.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Oswald/70d7df422c.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Oswald/70d7df422c.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Oswald/70d7df422c.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Oswald/70d7df422c.woff2"
+  }
+ ],
+ "Teko": [
+  {
+   "weight": 300,
+   "file": "Teko/8de89a1407.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Teko/8de89a1407.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Teko/8de89a1407.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Teko/8de89a1407.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Teko/8de89a1407.woff2"
+  }
+ ],
+ "Barlow Condensed": [
+  {
+   "weight": 100,
+   "file": "BarlowCondensed/50f51959fb.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "BarlowCondensed/aca95304b1.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "BarlowCondensed/79c77b1739.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "BarlowCondensed/4c4c6287f7.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "BarlowCondensed/10c69b92dc.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "BarlowCondensed/28c6fc478d.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "BarlowCondensed/b3f56918e7.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "BarlowCondensed/57bd0edd2e.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "BarlowCondensed/0873c20fe9.woff2"
+  }
+ ],
+ "Saira Condensed": [
+  {
+   "weight": 100,
+   "file": "SairaCondensed/d7c17b5331.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "SairaCondensed/ee3a9b152d.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "SairaCondensed/81bd607472.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "SairaCondensed/f4fb75f719.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "SairaCondensed/04133387f6.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "SairaCondensed/abe7cf0700.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "SairaCondensed/799a15c27a.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "SairaCondensed/ca61626cdc.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "SairaCondensed/9a004a69f3.woff2"
+  }
+ ],
+ "Archivo Narrow": [
+  {
+   "weight": 400,
+   "file": "ArchivoNarrow/d589411612.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "ArchivoNarrow/d589411612.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "ArchivoNarrow/d589411612.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "ArchivoNarrow/d589411612.woff2"
+  }
+ ],
+ "Archivo Black": [
+  {
+   "weight": 400,
+   "file": "ArchivoBlack/9a488dd592.woff2"
+  }
+ ],
+ "Syne": [
+  {
+   "weight": 400,
+   "file": "Syne/48dc665231.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Syne/48dc665231.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Syne/48dc665231.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Syne/48dc665231.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Syne/48dc665231.woff2"
+  }
+ ],
+ "Unbounded": [
+  {
+   "weight": 200,
+   "file": "Unbounded/10e743c668.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Unbounded/10e743c668.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Unbounded/10e743c668.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Unbounded/10e743c668.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Unbounded/10e743c668.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Unbounded/10e743c668.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Unbounded/10e743c668.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Unbounded/10e743c668.woff2"
+  }
+ ],
+ "Dela Gothic One": [
+  {
+   "weight": 400,
+   "file": "DelaGothicOne/0d554f4120.woff2"
+  }
+ ],
+ "Climate Crisis": [
+  {
+   "weight": 400,
+   "file": "ClimateCrisis/0ed1fcf11f.woff2"
+  }
+ ],
+ "Bungee": [
+  {
+   "weight": 400,
+   "file": "Bungee/4e46cff99a.woff2"
+  }
+ ],
+ "Rubik Mono One": [
+  {
+   "weight": 400,
+   "file": "RubikMonoOne/78afdd71ac.woff2"
+  }
+ ],
+ "Monoton": [
+  {
+   "weight": 400,
+   "file": "Monoton/20541f1c87.woff2"
+  }
+ ],
+ "Righteous": [
+  {
+   "weight": 400,
+   "file": "Righteous/47106d658b.woff2"
+  }
+ ],
+ "Gasoek One": [
+  {
+   "weight": 400,
+   "file": "GasoekOne/a8f197133b.woff2"
+  }
+ ],
+ "Tilt Warp": [
+  {
+   "weight": 400,
+   "file": "TiltWarp/98e8c07d10.woff2"
+  }
+ ],
+ "Honk": [
+  {
+   "weight": 400,
+   "file": "Honk/0310879061.woff2"
+  }
+ ],
+ "Bowlby One": [
+  {
+   "weight": 400,
+   "file": "BowlbyOne/7bd8fefb21.woff2"
+  }
+ ],
+ "Titan One": [
+  {
+   "weight": 400,
+   "file": "TitanOne/f7d52ff5ba.woff2"
+  }
+ ],
+ "Luckiest Guy": [
+  {
+   "weight": 400,
+   "file": "LuckiestGuy/4fafeee938.woff2"
+  }
+ ],
+ "Bangers": [
+  {
+   "weight": 400,
+   "file": "Bangers/79a1a60a14.woff2"
+  }
+ ],
+ "Chewy": [
+  {
+   "weight": 400,
+   "file": "Chewy/34edea4556.woff2"
+  }
+ ],
+ "Lilita One": [
+  {
+   "weight": 400,
+   "file": "LilitaOne/2d81a5052a.woff2"
+  }
+ ],
+ "Shrikhand": [
+  {
+   "weight": 400,
+   "file": "Shrikhand/86d54e83a3.woff2"
+  }
+ ],
+ "Bagel Fat One": [
+  {
+   "weight": 400,
+   "file": "BagelFatOne/d43da821cb.woff2"
+  }
+ ],
+ "Coiny": [
+  {
+   "weight": 400,
+   "file": "Coiny/6e2743a5cd.woff2"
+  }
+ ],
+ "DynaPuff": [
+  {
+   "weight": 400,
+   "file": "DynaPuff/70af34c690.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "DynaPuff/70af34c690.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "DynaPuff/70af34c690.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "DynaPuff/70af34c690.woff2"
+  }
+ ],
+ "Fredoka": [
+  {
+   "weight": 300,
+   "file": "Fredoka/c57139b317.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Fredoka/c57139b317.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Fredoka/c57139b317.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Fredoka/c57139b317.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Fredoka/c57139b317.woff2"
+  }
+ ],
+ "Boogaloo": [
+  {
+   "weight": 400,
+   "file": "Boogaloo/5229f07b40.woff2"
+  }
+ ],
+ "Knewave": [
+  {
+   "weight": 400,
+   "file": "Knewave/52c7202bc4.woff2"
+  }
+ ],
+ "Changa One": [
+  {
+   "weight": 400,
+   "file": "ChangaOne/c101570c14.woff2"
+  }
+ ],
+ "Permanent Marker": [
+  {
+   "weight": 400,
+   "file": "PermanentMarker/272d0efbf9.woff2"
+  }
+ ],
+ "Rock Salt": [
+  {
+   "weight": 400,
+   "file": "RockSalt/55d67b3fd7.woff2"
+  }
+ ],
+ "Caveat": [
+  {
+   "weight": 400,
+   "file": "Caveat/81102a44f9.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Caveat/81102a44f9.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Caveat/81102a44f9.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Caveat/81102a44f9.woff2"
+  }
+ ],
+ "Kalam": [
+  {
+   "weight": 300,
+   "file": "Kalam/eb8aa67051.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Kalam/794c168b53.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Kalam/9c682bf4e9.woff2"
+  }
+ ],
+ "Gochi Hand": [
+  {
+   "weight": 400,
+   "file": "GochiHand/e1088f01af.woff2"
+  }
+ ],
+ "Reenie Beanie": [
+  {
+   "weight": 400,
+   "file": "ReenieBeanie/636d42c631.woff2"
+  }
+ ],
+ "Finger Paint": [
+  {
+   "weight": 400,
+   "file": "FingerPaint/04b187d1b7.woff2"
+  }
+ ],
+ "Gaegu": [
+  {
+   "weight": 300,
+   "file": "Gaegu/9b0372011e.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Gaegu/ef18736889.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Gaegu/159a36bd55.woff2"
+  }
+ ],
+ "Sedgwick Ave": [
+  {
+   "weight": 400,
+   "file": "SedgwickAve/b50675d9da.woff2"
+  }
+ ],
+ "Pacifico": [
+  {
+   "weight": 400,
+   "file": "Pacifico/8c343feaf1.woff2"
+  }
+ ],
+ "Lobster": [
+  {
+   "weight": 400,
+   "file": "Lobster/f27a8327a3.woff2"
+  }
+ ],
+ "Marck Script": [
+  {
+   "weight": 400,
+   "file": "MarckScript/041658ba74.woff2"
+  }
+ ],
+ "Instrument Serif": [
+  {
+   "weight": 400,
+   "file": "InstrumentSerif/03435c642a.woff2"
+  }
+ ],
+ "DM Serif Display": [
+  {
+   "weight": 400,
+   "file": "DMSerifDisplay/bc1e1e20ce.woff2"
+  }
+ ],
+ "Fraunces": [
+  {
+   "weight": 100,
+   "file": "Fraunces/1928b817ea.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Fraunces/1928b817ea.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Fraunces/1928b817ea.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Fraunces/1928b817ea.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Fraunces/1928b817ea.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Fraunces/1928b817ea.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Fraunces/1928b817ea.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Fraunces/1928b817ea.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Fraunces/1928b817ea.woff2"
+  }
+ ],
+ "Young Serif": [
+  {
+   "weight": 400,
+   "file": "YoungSerif/1519d27aef.woff2"
+  }
+ ],
+ "Playfair Display": [
+  {
+   "weight": 400,
+   "file": "PlayfairDisplay/fdd6c39166.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "PlayfairDisplay/fdd6c39166.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "PlayfairDisplay/fdd6c39166.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "PlayfairDisplay/fdd6c39166.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "PlayfairDisplay/fdd6c39166.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "PlayfairDisplay/fdd6c39166.woff2"
+  }
+ ],
+ "Gloock": [
+  {
+   "weight": 400,
+   "file": "Gloock/dcbd8c02f7.woff2"
+  }
+ ],
+ "Abril Fatface": [
+  {
+   "weight": 400,
+   "file": "AbrilFatface/f64abcba13.woff2"
+  }
+ ],
+ "Bodoni Moda": [
+  {
+   "weight": 400,
+   "file": "BodoniModa/9786729f3a.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "BodoniModa/9786729f3a.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "BodoniModa/9786729f3a.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "BodoniModa/9786729f3a.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "BodoniModa/9786729f3a.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "BodoniModa/9786729f3a.woff2"
+  }
+ ],
+ "Italiana": [
+  {
+   "weight": 400,
+   "file": "Italiana/d8aee04c9c.woff2"
+  }
+ ],
+ "Cinzel": [
+  {
+   "weight": 400,
+   "file": "Cinzel/4559906935.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Cinzel/4559906935.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Cinzel/4559906935.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Cinzel/4559906935.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Cinzel/4559906935.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Cinzel/4559906935.woff2"
+  }
+ ],
+ "Alfa Slab One": [
+  {
+   "weight": 400,
+   "file": "AlfaSlabOne/f45be765e0.woff2"
+  }
+ ],
+ "Zilla Slab": [
+  {
+   "weight": 300,
+   "file": "ZillaSlab/224e085aaf.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "ZillaSlab/1aa419fe4e.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "ZillaSlab/75d5aee1a4.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "ZillaSlab/6e0fa20e0e.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "ZillaSlab/89a23c17f7.woff2"
+  }
+ ],
+ "Bricolage Grotesque": [
+  {
+   "weight": 200,
+   "file": "BricolageGrotesque/e77317f889.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "BricolageGrotesque/e77317f889.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "BricolageGrotesque/e77317f889.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "BricolageGrotesque/e77317f889.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "BricolageGrotesque/e77317f889.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "BricolageGrotesque/e77317f889.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "BricolageGrotesque/e77317f889.woff2"
+  }
+ ],
+ "Familjen Grotesk": [
+  {
+   "weight": 400,
+   "file": "FamiljenGrotesk/c2c51a2e0e.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "FamiljenGrotesk/c2c51a2e0e.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "FamiljenGrotesk/c2c51a2e0e.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "FamiljenGrotesk/c2c51a2e0e.woff2"
+  }
+ ],
+ "Schibsted Grotesk": [
+  {
+   "weight": 400,
+   "file": "SchibstedGrotesk/2b16fb28b8.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "SchibstedGrotesk/2b16fb28b8.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "SchibstedGrotesk/2b16fb28b8.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "SchibstedGrotesk/2b16fb28b8.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "SchibstedGrotesk/2b16fb28b8.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "SchibstedGrotesk/2b16fb28b8.woff2"
+  }
+ ],
+ "Space Grotesk": [
+  {
+   "weight": 300,
+   "file": "SpaceGrotesk/1d9f0cbb15.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "SpaceGrotesk/1d9f0cbb15.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "SpaceGrotesk/1d9f0cbb15.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "SpaceGrotesk/1d9f0cbb15.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "SpaceGrotesk/1d9f0cbb15.woff2"
+  }
+ ],
+ "Hanken Grotesk": [
+  {
+   "weight": 100,
+   "file": "HankenGrotesk/7579623a5e.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "HankenGrotesk/7579623a5e.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "HankenGrotesk/7579623a5e.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "HankenGrotesk/7579623a5e.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "HankenGrotesk/7579623a5e.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "HankenGrotesk/7579623a5e.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "HankenGrotesk/7579623a5e.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "HankenGrotesk/7579623a5e.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "HankenGrotesk/7579623a5e.woff2"
+  }
+ ],
+ "Epilogue": [
+  {
+   "weight": 100,
+   "file": "Epilogue/fd15686bc6.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Epilogue/fd15686bc6.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Epilogue/fd15686bc6.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Epilogue/fd15686bc6.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Epilogue/fd15686bc6.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Epilogue/fd15686bc6.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Epilogue/fd15686bc6.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Epilogue/fd15686bc6.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Epilogue/fd15686bc6.woff2"
+  }
+ ],
+ "Syncopate": [
+  {
+   "weight": 400,
+   "file": "Syncopate/9c0bfeef0e.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Syncopate/5862d5318a.woff2"
+  }
+ ],
+ "Kanit": [
+  {
+   "weight": 100,
+   "file": "Kanit/e6ff2b5837.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Kanit/66d472d7ab.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Kanit/9334736265.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Kanit/56603afc06.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Kanit/a3b94b0619.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Kanit/0d23ebe17f.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Kanit/f1354c468c.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Kanit/da7b7d0162.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Kanit/949b0f5783.woff2"
+  }
+ ],
+ "Changa": [
+  {
+   "weight": 200,
+   "file": "Changa/c63d0932f4.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Changa/c63d0932f4.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Changa/c63d0932f4.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Changa/c63d0932f4.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Changa/c63d0932f4.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Changa/c63d0932f4.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Changa/c63d0932f4.woff2"
+  }
+ ],
+ "Inter": [
+  {
+   "weight": 100,
+   "file": "Inter/bec94a4daf.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Inter/bec94a4daf.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Inter/bec94a4daf.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Inter/bec94a4daf.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Inter/bec94a4daf.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Inter/bec94a4daf.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Inter/bec94a4daf.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Inter/bec94a4daf.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Inter/bec94a4daf.woff2"
+  }
+ ],
+ "Inter Tight": [
+  {
+   "weight": 100,
+   "file": "InterTight/a807ee01ad.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "InterTight/a807ee01ad.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "InterTight/a807ee01ad.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "InterTight/a807ee01ad.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "InterTight/a807ee01ad.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "InterTight/a807ee01ad.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "InterTight/a807ee01ad.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "InterTight/a807ee01ad.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "InterTight/a807ee01ad.woff2"
+  }
+ ],
+ "Manrope": [
+  {
+   "weight": 200,
+   "file": "Manrope/f2edea8e97.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Manrope/f2edea8e97.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Manrope/f2edea8e97.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Manrope/f2edea8e97.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Manrope/f2edea8e97.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Manrope/f2edea8e97.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Manrope/f2edea8e97.woff2"
+  }
+ ],
+ "Plus Jakarta Sans": [
+  {
+   "weight": 200,
+   "file": "PlusJakartaSans/e2e017e1ca.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "PlusJakartaSans/e2e017e1ca.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "PlusJakartaSans/e2e017e1ca.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "PlusJakartaSans/e2e017e1ca.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "PlusJakartaSans/e2e017e1ca.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "PlusJakartaSans/e2e017e1ca.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "PlusJakartaSans/e2e017e1ca.woff2"
+  }
+ ],
+ "Sora": [
+  {
+   "weight": 100,
+   "file": "Sora/9cff4d749e.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Sora/9cff4d749e.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Sora/9cff4d749e.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Sora/9cff4d749e.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Sora/9cff4d749e.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Sora/9cff4d749e.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Sora/9cff4d749e.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Sora/9cff4d749e.woff2"
+  }
+ ],
+ "DM Sans": [
+  {
+   "weight": 100,
+   "file": "DMSans/f71cbe2c46.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "DMSans/f71cbe2c46.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "DMSans/f71cbe2c46.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "DMSans/f71cbe2c46.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "DMSans/f71cbe2c46.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "DMSans/f71cbe2c46.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "DMSans/f71cbe2c46.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "DMSans/f71cbe2c46.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "DMSans/f71cbe2c46.woff2"
+  }
+ ],
+ "Outfit": [
+  {
+   "weight": 100,
+   "file": "Outfit/ebadd8b710.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Outfit/ebadd8b710.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Outfit/ebadd8b710.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Outfit/ebadd8b710.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Outfit/ebadd8b710.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Outfit/ebadd8b710.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Outfit/ebadd8b710.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Outfit/ebadd8b710.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Outfit/ebadd8b710.woff2"
+  }
+ ],
+ "Montserrat": [
+  {
+   "weight": 100,
+   "file": "Montserrat/83a31c8196.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Montserrat/83a31c8196.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Montserrat/83a31c8196.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Montserrat/83a31c8196.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Montserrat/83a31c8196.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Montserrat/83a31c8196.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Montserrat/83a31c8196.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Montserrat/83a31c8196.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Montserrat/83a31c8196.woff2"
+  }
+ ],
+ "Poppins": [
+  {
+   "weight": 100,
+   "file": "Poppins/4acdae757f.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Poppins/2ef24a757c.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Poppins/d15512f092.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Poppins/350a5a7da2.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Poppins/789778bf13.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Poppins/52afdafffd.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Poppins/061e20df9f.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Poppins/855190bbaa.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Poppins/f2374222f5.woff2"
+  }
+ ],
+ "Archivo": [
+  {
+   "weight": 100,
+   "file": "Archivo/0186fb75f1.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Archivo/0186fb75f1.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Archivo/0186fb75f1.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Archivo/0186fb75f1.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Archivo/0186fb75f1.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Archivo/0186fb75f1.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Archivo/0186fb75f1.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Archivo/0186fb75f1.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Archivo/0186fb75f1.woff2"
+  }
+ ],
+ "Rubik": [
+  {
+   "weight": 300,
+   "file": "Rubik/c8660635cb.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Rubik/c8660635cb.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Rubik/c8660635cb.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Rubik/c8660635cb.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Rubik/c8660635cb.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Rubik/c8660635cb.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Rubik/c8660635cb.woff2"
+  }
+ ],
+ "Nunito": [
+  {
+   "weight": 200,
+   "file": "Nunito/57f464a472.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Nunito/57f464a472.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Nunito/57f464a472.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Nunito/57f464a472.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Nunito/57f464a472.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Nunito/57f464a472.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Nunito/57f464a472.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Nunito/57f464a472.woff2"
+  }
+ ],
+ "Lexend": [
+  {
+   "weight": 100,
+   "file": "Lexend/0bc4139f48.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Lexend/0bc4139f48.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Lexend/0bc4139f48.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Lexend/0bc4139f48.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Lexend/0bc4139f48.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Lexend/0bc4139f48.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Lexend/0bc4139f48.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Lexend/0bc4139f48.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Lexend/0bc4139f48.woff2"
+  }
+ ],
+ "Figtree": [
+  {
+   "weight": 300,
+   "file": "Figtree/f96cbbc035.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Figtree/f96cbbc035.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Figtree/f96cbbc035.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Figtree/f96cbbc035.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Figtree/f96cbbc035.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Figtree/f96cbbc035.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Figtree/f96cbbc035.woff2"
+  }
+ ],
+ "Geist": [
+  {
+   "weight": 100,
+   "file": "Geist/edc7ad59a4.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Geist/edc7ad59a4.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Geist/edc7ad59a4.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Geist/edc7ad59a4.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Geist/edc7ad59a4.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Geist/edc7ad59a4.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Geist/edc7ad59a4.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Geist/edc7ad59a4.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Geist/edc7ad59a4.woff2"
+  }
+ ],
+ "Onest": [
+  {
+   "weight": 100,
+   "file": "Onest/2baf13803b.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Onest/2baf13803b.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Onest/2baf13803b.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Onest/2baf13803b.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Onest/2baf13803b.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Onest/2baf13803b.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Onest/2baf13803b.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Onest/2baf13803b.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Onest/2baf13803b.woff2"
+  }
+ ],
+ "Urbanist": [
+  {
+   "weight": 100,
+   "file": "Urbanist/b168385c81.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "Urbanist/b168385c81.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "Urbanist/b168385c81.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Urbanist/b168385c81.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Urbanist/b168385c81.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Urbanist/b168385c81.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Urbanist/b168385c81.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Urbanist/b168385c81.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Urbanist/b168385c81.woff2"
+  }
+ ],
+ "JetBrains Mono": [
+  {
+   "weight": 100,
+   "file": "JetBrainsMono/ed87718811.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "JetBrainsMono/ed87718811.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "JetBrainsMono/ed87718811.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "JetBrainsMono/ed87718811.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "JetBrainsMono/ed87718811.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "JetBrainsMono/ed87718811.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "JetBrainsMono/ed87718811.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "JetBrainsMono/ed87718811.woff2"
+  }
+ ],
+ "Space Mono": [
+  {
+   "weight": 400,
+   "file": "SpaceMono/5ddd4a62f6.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "SpaceMono/a32e02d81b.woff2"
+  }
+ ],
+ "Geist Mono": [
+  {
+   "weight": 100,
+   "file": "GeistMono/01c0aaee1c.woff2"
+  },
+  {
+   "weight": 200,
+   "file": "GeistMono/01c0aaee1c.woff2"
+  },
+  {
+   "weight": 300,
+   "file": "GeistMono/01c0aaee1c.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "GeistMono/01c0aaee1c.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "GeistMono/01c0aaee1c.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "GeistMono/01c0aaee1c.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "GeistMono/01c0aaee1c.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "GeistMono/01c0aaee1c.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "GeistMono/01c0aaee1c.woff2"
+  }
+ ],
+ "Courier Prime": [
+  {
+   "weight": 400,
+   "file": "CourierPrime/b927e42151.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "CourierPrime/763f6b1544.woff2"
+  }
+ ],
+ "Special Elite": [
+  {
+   "weight": 400,
+   "file": "SpecialElite/f087a500fa.woff2"
+  }
+ ],
+ "Orbitron": [
+  {
+   "weight": 400,
+   "file": "Orbitron/4e17d85fe8.woff2"
+  },
+  {
+   "weight": 500,
+   "file": "Orbitron/4e17d85fe8.woff2"
+  },
+  {
+   "weight": 600,
+   "file": "Orbitron/4e17d85fe8.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Orbitron/4e17d85fe8.woff2"
+  },
+  {
+   "weight": 800,
+   "file": "Orbitron/4e17d85fe8.woff2"
+  },
+  {
+   "weight": 900,
+   "file": "Orbitron/4e17d85fe8.woff2"
+  }
+ ],
+ "Michroma": [
+  {
+   "weight": 400,
+   "file": "Michroma/13fa765d57.woff2"
+  }
+ ],
+ "Black Ops One": [
+  {
+   "weight": 400,
+   "file": "BlackOpsOne/3ef25c1271.woff2"
+  }
+ ],
+ "Press Start 2P": [
+  {
+   "weight": 400,
+   "file": "PressStart2P/b48af819f2.woff2"
+  }
+ ],
+ "Silkscreen": [
+  {
+   "weight": 400,
+   "file": "Silkscreen/31db97b6f1.woff2"
+  },
+  {
+   "weight": 700,
+   "file": "Silkscreen/cd8ea12235.woff2"
+  }
+ ],
+ "VT323": [
+  {
+   "weight": 400,
+   "file": "VT323/1ac9fd98a0.woff2"
+  }
+ ],
+ "Sixtyfour": [
+  {
+   "weight": 400,
+   "file": "Sixtyfour/f11ec62d53.woff2"
+  }
+ ],
+ "Workbench": [
+  {
+   "weight": 400,
+   "file": "Workbench/574886570b.woff2"
+  }
+ ],
+ "Rubik Glitch": [
+  {
+   "weight": 400,
+   "file": "RubikGlitch/85e7532dad.woff2"
+  }
+ ],
+ "Rubik Dirt": [
+  {
+   "weight": 400,
+   "file": "RubikDirt/3a8f411a2a.woff2"
+  }
+ ],
+ "Rubik 80s Fade": [
+  {
+   "weight": 400,
+   "file": "Rubik80sFade/7c96a16d96.woff2"
+  }
+ ]
+}

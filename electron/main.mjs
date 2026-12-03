@@ -1,4 +1,4 @@
-import {app, BrowserWindow, dialog, ipcMain, safeStorage, shell} from 'electron';
+import {app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell} from 'electron';
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import path from 'node:path';
@@ -7,7 +7,8 @@ import {FONTS, FONT_GROUPS} from '../core/fonts.mjs';
 import {fileURLToPath} from 'node:url';
 import {Studio, ROLE_MODELS} from '../core/studio.mjs';
 import * as P from '../core/project.mjs';
-import {ping, AVAILABLE_MODELS, PERSONAS} from '../core/agent.mjs';
+import {ping, AVAILABLE_MODELS, PERSONAS, setFablePlan} from '../core/agent.mjs';
+import {MODEL_MAP, TASK_MODELS, MAP_VERSION} from '../core/models.mjs';
 import {loadLibrary, syncLibrary, removeReference, ensureThumbs} from '../core/library.mjs';
 import * as S from '../core/skills.mjs';
 import * as Space from '../core/space.mjs';
@@ -21,12 +22,21 @@ import {createSdkMcpServer} from '@anthropic-ai/claude-agent-sdk';
 import {studyReference, drain} from '../core/inspire.mjs';
 import {listActions, actionFacets, logAction, usageSummary} from '../core/activity.mjs';
 import {Higgsfield} from '../core/higgsfield.mjs';
+import {Epidemic} from '../core/epidemic.mjs';
+import {startPreview} from '../core/preview.mjs';
+import * as M from '../core/migrate.mjs';
+import {ensureStrip} from '../core/strips.mjs';
+import {makingOf, savePlaybook} from '../core/makingof.mjs';
+import {Earshot} from '../core/earshot.mjs';
+import * as TB from '../core/taste.mjs';
+// one local Earshot process for the whole app (its listening models load once)
+const earshot = new Earshot();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // GUI apps on macOS don't get the shell PATH; agents, git and ffmpeg need it.
 process.env.PATH = [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(':');
-// A packaged app starts in "/", and Remotion keeps its headless browser in <cwd>/.remotion (read-only "/" -> ENOENT on export).
-// Work from a folder in userData instead: writable, and it survives reinstalls so the browser downloads once.
+// A packaged app starts in "/" (read-only). Renders keep scratch files relative to the working folder,
+// so work from a folder in userData instead.
 if (app.isPackaged) {
   const work = path.join(app.getPath('userData'), 'render');
   fs.mkdirSync(work, {recursive: true});
@@ -37,6 +47,7 @@ let win;
 let studio;
 let preview;
 let thumbsStarted = false;
+let tasteRun = null;
 const spaceRuns = new Set(); // Scout runs started from the Space (no project open)
 const inflight = new Set(); // IPC jobs still running (agent runs, exports, imports)
 let quitting = false;
@@ -109,6 +120,30 @@ function higgsfield() {
     return hf;
   })());
 }
+// ---- Epidemic Sound: an MCP Server API key (Epidemic allows OAuth only for a fixed list of clients), encrypted the same way ----
+const esFile = () => path.join(app.getPath('userData'), 'epidemic.json');
+let esReady = null;
+function epidemic() {
+  return (esReady ??= (async () => {
+    let data = null;
+    if (fs.existsSync(esFile())) {
+      try {
+        data = JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(fs.readFileSync(esFile(), 'utf8'), 'base64'))).result);
+      } catch {}
+    }
+    const store = {
+      load: () => data,
+      save: (d) => {
+        data = d;
+        if (!d) return fs.rmSync(esFile(), {force: true});
+        safeStorage.encryptStringAsync(JSON.stringify(d)).then((b) => fs.writeFileSync(esFile(), b.toString('base64'), {mode: 0o600})).catch((err) => logAction({agent: 'Epidemic Sound', kind: 'error', detail: `Could not save the key: ${err.message}`}));
+      },
+    };
+    const es = new Epidemic({store});
+    if (es.connected) es.refresh().catch(() => {});
+    return es;
+  })());
+}
 // the tool list (names and schemas only, no tokens), for checking what agents are offered
 const dumpHiggsfieldTools = async () => {
   const hf = await higgsfield();
@@ -119,7 +154,7 @@ const dumpHiggsfieldTools = async () => {
 const AGENT_CAPS = ['research', 'vision', 'audio', 'timeline', 'motion', 'product', 'generate'];
 function cleanAgent({name, instructions, model, capabilities} = {}) {
   if (!/^[A-Za-z][\w-]{1,23}$/.test(name ?? '')) throw new Error('Agent names start with a letter and use letters, numbers, - or _ (2-24 characters)');
-  if (['director', 'editor', 'scout', 'builder', 'reviewer', 'orchestrator', 'specialist', 'music', 'soundtrack', 'visual', 'slop'].includes(name.toLowerCase())) throw new Error(`@${name} is a built-in agent`);
+  if (['director', 'editor', 'scout', 'builder', 'reviewer', 'orchestrator', 'specialist', 'music', 'soundtrack', 'visual', 'slop', 'library', 'librarian'].includes(name.toLowerCase())) throw new Error(`@${name} is a built-in agent`);
   if (!String(instructions ?? '').trim()) throw new Error('Describe what the agent should do');
   if (!AVAILABLE_MODELS.includes(model)) throw new Error('Pick a model');
   const caps = Array.isArray(capabilities) ? [...new Set(capabilities.filter((c) => AGENT_CAPS.includes(c)))] : undefined;
@@ -135,16 +170,19 @@ function readSettings() {
   try {
     s = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
   } catch {}
-  return {concurrency: s.concurrency ?? 3, models: s.models ?? {}, customAgents: s.customAgents ?? [], disabledSkills: s.disabledSkills ?? [], rules: s.rules ?? {}, slopAuto: s.slopAuto !== false};
+  // models saved under an older routing map (when every role was pinned to Opus) start from the current map
+  const models = s.modelMap === MAP_VERSION ? s.models ?? {} : {};
+  return {concurrency: s.concurrency ?? 3, models, modelMap: MAP_VERSION, fablePlan: s.fablePlan === true, customAgents: s.customAgents ?? [], disabledSkills: s.disabledSkills ?? [], rules: s.rules ?? {}, slopAuto: s.slopAuto !== false};
 }
 function applySettings() {
-  if (!studio) return;
   const s = readSettings();
+  setFablePlan(s.fablePlan);
+  if (!studio) return;
   studio.concurrency = s.concurrency;
   studio.disabledSkills = s.disabledSkills;
   studio.rules = s.rules;
   studio.slopAuto = s.slopAuto;
-  for (const r of ROLES) if (s.models[r]) studio.models[r] = s.models[r];
+  for (const r of ROLES) studio.models[r] = s.models[r] ?? ROLE_MODELS[r];
 }
 
 const need = () => studio ?? (() => {
@@ -185,19 +223,36 @@ const handlers = {
     return true;
   },
   'project:open': async (name) => {
+    // coming back to the project that is still open (agents may still be working): reuse it; tearing the studio
+    // down under running agents is what froze the window
+    if (studio && preview && !studio.closed && path.basename(studio.dir) === name) {
+      return {name, dir: studio.dir, previewUrl: preview.url, ...studio.snapshot(), history: await P.history(studio.dir), agents: studio.agentCards(), pendingConversion: studio.pendingConversion()};
+    }
     studio?.close();
     studio?.removeAllListeners();
     await preview?.close();
     const dir = await P.openProject(name);
+    // projects from before HyperFrames: old scenes move to legacy/scenes, the old renderer's files go
+    await M.prepare(dir);
     studio = new Studio(dir, await readAuth());
     studio.higgsfield = await higgsfield();
+    studio.epidemic = await epidemic();
+    studio.earshot = earshot;
     applySettings();
-    for (const ev of ['project', 'agent', 'agents-cleared', 'scenes', 'plan', 'gesture', 'ask', 'queue', 'library-changed', 'canvas']) studio.on(ev, (d) => send(ev, d));
+    for (const ev of ['project', 'agent', 'agents-cleared', 'scenes', 'plan', 'gesture', 'ask', 'queue', 'library-changed', 'canvas', 'story']) studio.on(ev, (d) => send(ev, d));
     // a question from an agent should reach the user even when Storyforge is in the background
     studio.on('ask', () => alive() && !win.isFocused() && (app.dock?.bounce('critical'), win.flashFrame(true)));
-    preview = await P.startPreview(dir);
-    return {name, dir, previewUrl: preview.url, ...studio.snapshot(), history: await P.history(dir), agents: studio.agentCards()};
+    preview = await startPreview(dir, {getProject: () => studio.project});
+    return {name, dir, previewUrl: preview.url, ...studio.snapshot(), history: await P.history(dir), agents: studio.agentCards(), pendingConversion: studio.pendingConversion()};
   },
+  'project:pending': () => need().pendingConversion(),
+  'scene:edit': (scene, id, patch) => need().editSceneElement(scene, id, patch),
+  'scene:anim': (scene, edits) => need().setSceneAnimation(scene, edits),
+  'scene:vars': (clipId) => need().sceneVars(clipId),
+  'media:strip': (src) => ensureStrip(need().dir, src),
+  'makingof:get': () => makingOf(need().dir),
+  'makingof:save': (pb) => savePlaybook(need().dir, pb),
+  'project:convert': () => need().convertScenes(),
   op: (name, args) => need().op(name, args),
   undo: () => need().undo(),
   redo: () => need().redo(),
@@ -206,6 +261,17 @@ const handlers = {
     return r.canceled ? {clips: [], media: []} : importJob(r.filePaths, opts);
   },
   'media:import': (paths, opts) => importJob(paths, opts),
+  // reference images for a prompt: picked, dropped (paths) or pasted (bytes); agents see them, the video doesn't use them
+  'attach:add': async ({paths, data, pick} = {}) => {
+    let list = Array.isArray(paths) ? paths.map(String) : [];
+    if (pick) {
+      const r = await dialog.showOpenDialog(win, {title: 'Attach reference images', properties: ['openFile', 'multiSelections'], filters: [{name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'heif', 'avif', 'tiff', 'bmp']}]});
+      if (r.canceled) return [];
+      list = r.filePaths;
+    }
+    return need().attach({paths: list, data: Array.isArray(data) ? data : []});
+  },
+  'attach:use': (src) => need().attachToBin(String(src)),
   'media:remove': ({srcs, withClips} = {}) => need().removeMedia((Array.isArray(srcs) ? srcs : []).map(String), {withClips: !!withClips}),
   'clip:behind-text': ({id, text, subject} = {}) => need().enqueue('cutout', `Subject cut-out${text ? `: "${String(text).slice(0, 24)}"` : ''}`, () => need().subjectMatte(String(id), {subject: ['person', 'object', 'best'].includes(subject) ? subject : 'person', text: text ? {text: String(text).slice(0, 40)} : undefined})),
   'media:cutout': ({srcs, subject} = {}) => {
@@ -232,7 +298,7 @@ const handlers = {
     const system = 'You autocomplete prompts typed into an AI video editing app (agents that cut footage, add captions, music, transitions, motion graphics, voice-over). Continue the user\'s text naturally with the most useful next words, like an IDE inline completion. Reply with ONLY the continuation (2 to 14 words), no quotes, no explanation, never repeat what they typed. Start with a space if the next word needs one. If the text already reads complete, reply with nothing.';
     let out = '';
     try {
-      for await (const e of runAgent({cwd: app.getPath('temp'), auth: await readAuth(), abortController, model: 'claude-haiku-5-5', system, tools: [], prompt: `Mode: ${mode}. ${String(context ?? '').slice(0, 600)}\n\nText so far:\n${t}`})) {
+      for await (const e of runAgent({cwd: app.getPath('temp'), auth: await readAuth(), abortController, model: TASK_MODELS.writing.model, system, tools: [], prompt: `Mode: ${mode}. ${String(context ?? '').slice(0, 600)}\n\nText so far:\n${t}`})) {
         if (e.type === 'text') out = e.text;
         if (e.type === 'error') return '';
       }
@@ -249,6 +315,8 @@ const handlers = {
   'agent:soundtrack': ({brief, directions, commercial} = {}) => agentJob(`Soundtrack: ${clip(brief || 'find the right track')}`, () => need().soundtrack({task: String(brief || 'Research and lay in the right soundtrack for this video.'), directions: Array.isArray(directions) ? directions : [], commercial: commercial !== false})),
   // the Visual Director on its own: signature frame treatments across the current cut
   'agent:slop': ({note} = {}) => agentJob('Slop Killer', () => need().slopKill({reason: note?.trim() ? `the user asked: ${String(note).slice(0, 2000)}` : 'a manual check by the user'})),
+  // @library: search the whole library; with words like use/build/reuse it also puts its picks on the timeline
+  'agent:library': ({brief} = {}) => agentJob(`Librarian: ${clip(brief || 'library direction')}`, () => need().askLibrarian({brief: String(brief || 'Find direction and inspiration in the library for this video.'), apply: /\b(use|apply|build|make|add|reuse|put|place|insert)\b/i.test(String(brief ?? ''))})),
   'agent:visual': ({brief, directions} = {}) => agentJob(`Visual Director: ${clip(brief || 'signature frames')}`, () => need().visualDirect({task: String(brief || 'Pick and apply the signature frames for this cut.'), directions: Array.isArray(directions) ? directions : []})),
   // the words inside a motion graphic, edited in place
   'scene:texts': (clipId) => need().sceneTexts(String(clipId)),
@@ -307,6 +375,7 @@ const handlers = {
     return {
       videos: P.listProjects().reduce((n, p) => n + (fs.existsSync(path.join(P.projectsRoot, p, 'out')) ? fs.readdirSync(path.join(P.projectsRoot, p, 'out')).filter((f) => /\.(mp4|mov|webm|gif|mp3|wav)$/i.test(f)).length : 0), 0),
       inspiration: lib.filter((i) => i.source === 'reference').length + Space.listLinks().filter((l) => !l.refId).length,
+      taste: TB.readCards().length,
       libraries: lib.length,
       skills: S.listSkills().length,
       fonts: FONTS.length + P.listUserFonts().length,
@@ -336,6 +405,81 @@ const handlers = {
     if (url) Space.markStudied(url, ref.id);
     logAction({project: null, agent: 'Scout', role: 'scout', kind: 'done', detail: `Studied ${url ?? path.basename(file)}: saved "${ref.title}"`});
     return ref;
+  },
+  // ---- the Taste Base: reference reels studied into story + craft cards ----
+  // whole cards (the detail view draws the beats on a time line) plus the still as a data URL
+  'taste:list': () => TB.readCards().sort((a, b) => b.addedAt - a.addedAt).map((c) => {
+    const thumb = path.join(TB.tasteDir(), 'thumbs', `${c.id}.jpg`);
+    return {...c, tier: c.tier ?? null, poster: fs.existsSync(thumb) ? `data:image/jpeg;base64,${fs.readFileSync(thumb).toString('base64')}` : null};
+  }),
+  'taste:failed': () => {
+    try {
+      return Object.values(JSON.parse(fs.readFileSync(path.join(TB.tasteDir(), 'cards', '_failed.json'), 'utf8')));
+    } catch {
+      return [];
+    }
+  },
+  'taste:stop': () => (tasteRun?.abort(), true),
+  // a reel's beat screenshots, loaded when its pop-up opens
+  'taste:frames': (id) => (TB.readCard(String(id))?.frames ?? []).map((f) => {
+    const file = TB.frameFile(String(id), f.file);
+    return fs.existsSync(file) ? {at: f.at, label: f.label, src: `data:image/jpeg;base64,${fs.readFileSync(file).toString('base64')}`} : null;
+  }).filter(Boolean),
+  'taste:targets': (niche) => TB.nicheTargets(TB.readCards(), niche || undefined),
+  'taste:tier': ({id, tier} = {}) => TB.compact(TB.setTier(String(id), tier ?? null)),
+  'taste:remove': (id) => TB.removeCard(String(id)),
+  // links pasted, or a file (Instagram's data export JSON/HTML, a list): every reel link in it is studied in turn
+  'taste:ingest': async ({text, pick, tier, note, cookies} = {}) => {
+    if (tasteRun) throw new Error('Reels are already being studied: wait for that batch or stop it');
+    let body = String(text ?? '');
+    if (pick) {
+      const r = await dialog.showOpenDialog(win, {title: 'Choose your Instagram export or a list of links', properties: ['openFile', 'multiSelections'], filters: [{name: 'Links', extensions: ['json', 'html', 'txt', 'csv', 'md']}]});
+      if (r.canceled) return null;
+      body += r.filePaths.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+    }
+    const urls = TB.parseLinks(body);
+    if (!urls.length) throw new Error('No Instagram, TikTok or YouTube Shorts links found');
+    const s = readSettings();
+    const abortController = new AbortController();
+    spaceRuns.add(abortController);
+    tasteRun = abortController;
+    logAction({project: null, agent: 'Taste Base', role: 'scout', kind: 'note', detail: `Studying ${urls.length} reels`});
+    TB.ingest(urls, {tier: tier ?? null, note, auth: await readAuth(), model: s.models.scout ?? ROLE_MODELS.scout, abortController, cookiesFrom: cookies || undefined, onEvent: (e) => send('taste', e)})
+      .then((r) => (send('taste', {type: 'finished', ...r}), logAction({project: null, agent: 'Taste Base', role: 'scout', kind: 'done', detail: `Studied ${r.studied.length}, skipped ${r.skipped}, failed ${r.failed.length}`})))
+      .catch((err) => send('taste', {type: 'error', text: err.message}))
+      .finally(() => (spaceRuns.delete(abortController), (tasteRun = null)));
+    return {queued: urls.length};
+  },
+  // style references: screenshots of fonts, text treatments and effects (picked, dropped or pasted)
+  'taste:add-images': async ({paths, data, pick, tier, note} = {}) => {
+    if (tasteRun) throw new Error('The Taste Base is already studying: wait for that batch or stop it');
+    let list = Array.isArray(paths) ? paths.map(String) : [];
+    if (pick) {
+      const r = await dialog.showOpenDialog(win, {title: 'Add style references', properties: ['openFile', 'multiSelections'], filters: [{name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'heif', 'avif', 'tiff', 'bmp']}]});
+      if (r.canceled) return null;
+      list = r.filePaths;
+    }
+    const items = list.map((f) => ({file: f, name: path.basename(f)}));
+    const inbox = path.join(TB.tasteDir(), 'work', 'inbox');
+    for (const [i, d] of (Array.isArray(data) ? data : []).slice(0, 40).entries()) {
+      const buf = Buffer.from(String(d?.base64 ?? ''), 'base64');
+      if (!buf.length || buf.length > 25e6) continue;
+      fs.mkdirSync(inbox, {recursive: true});
+      const ext = /png/.test(d.type ?? '') ? '.png' : /webp/.test(d.type ?? '') ? '.webp' : '.jpg';
+      const f = path.join(inbox, `pasted-${Date.now()}-${i}${ext}`);
+      fs.writeFileSync(f, buf);
+      items.push({file: f, name: d.name || 'Pasted image'});
+    }
+    if (!items.length) throw new Error('No images to add');
+    const s = readSettings();
+    const abortController = new AbortController();
+    spaceRuns.add(abortController);
+    tasteRun = abortController;
+    TB.ingestImages(items.slice(0, 40), {tier: tier ?? null, note, auth: await readAuth(), model: s.models.scout ?? ROLE_MODELS.scout, abortController, onEvent: (e) => send('taste', e)})
+      .then((r) => send('taste', {type: 'finished', ...r}))
+      .catch((err) => send('taste', {type: 'error', text: err.message}))
+      .finally(() => (spaceRuns.delete(abortController), (tasteRun = null), fs.rmSync(inbox, {recursive: true, force: true})));
+    return {queued: Math.min(40, items.length)};
   },
   'agents:save': (a) => {
     const agent = cleanAgent(a);
@@ -446,12 +590,12 @@ const handlers = {
     const job = s.queue.jobs.find((j) => j.lane === 'export' && j.status === 'running');
     if (!job || !s.queue.cancel(job.id)) s.stopExport();
   },
-  export: ({format, scale, quality} = {}) => {
+  export: ({format, scale, quality, motionBlur} = {}) => {
     const s = need();
     return s.enqueue('export', `Export ${FORMATS[format]?.label ?? format ?? 'video'}${Number(scale) > 1 ? ` ${scale}×` : ''}`, async (job) => {
       // every export reports its end, whoever started it, so the progress card never waits on a promise it does not own
       try {
-        const out = await s.export((p) => job.status === 'running' && !job.cancelled && (job.setProgress(p.progress), send('export:progress', {...p, job: job.id})), {format, scale: Number(scale) || 1, quality});
+        const out = await s.export((p) => job.status === 'running' && !job.cancelled && (job.setProgress(p.progress), send('export:progress', {...p, job: job.id})), {format, scale: Number(scale) || 1, quality, motionBlur: !!motionBlur});
         send('export:end', {job: job.id, out});
         return out;
       } catch (e) {
@@ -488,7 +632,7 @@ const handlers = {
 - approve: pauses and asks the user before going on. export: renders the video (last step).
 Rules: wires go from earlier to later steps, never in a loop. Mark the inputs the user changes each time with slot true. Give every agent step a concrete prompt. Prefer 4-9 steps. Use tools for mechanical work (silences, captions, music) instead of agents. Put one approve step before expensive or final steps when it helps. The user's saved agents: ${s.customAgents.map((a) => a.name).join(', ') || 'none'}.`;
     let out;
-    for await (const e of runAgent({cwd: P.projectsRoot, auth: await readAuth(), system, tools: [], model: 'claude-sonnet-5-5', schema: CV.DRAFT_SCHEMA, prompt: `Goal:\n${goal.slice(0, 4000)}${media ? `\n\nMedia in the project:\n${media}` : ''}`})) {
+    for await (const e of runAgent({cwd: P.projectsRoot, auth: await readAuth(), system, tools: [], model: TASK_MODELS.draft.model, schema: CV.DRAFT_SCHEMA, prompt: `Goal:\n${goal.slice(0, 4000)}${media ? `\n\nMedia in the project:\n${media}` : ''}`})) {
       if (e.type === 'done') out = e.output;
       if (e.type === 'error') throw new Error(e.text);
     }
@@ -499,7 +643,7 @@ Rules: wires go from earlier to later steps, never in a loop. Mark the inputs th
   'queue:cancel': (id) => need().queue.cancel(String(id)),
   'queue:cancel-queued': () => need().queue.cancelQueued(),
   'queue:clear': () => need().queue.clearFinished(),
-  'export:formats': () => ({formats: Object.fromEntries(Object.entries(FORMATS).map(([k, f]) => [k, {label: f.label, note: f.note, audio: !!f.audio, quality: !!f.crf}])), scales: SCALES}),
+  'export:formats': () => ({formats: Object.fromEntries(Object.entries(FORMATS).map(([k, f]) => [k, {label: f.label, note: f.note, audio: !!f.audio, quality: !!f.crf || !!f.hevc}])), scales: SCALES}),
   reveal: (p) => shell.showItemInFolder(p),
   history: (opts) => P.history(need().dir, opts ?? {}),
   'history:files': (sha) => P.versionFiles(need().dir, String(sha)),
@@ -532,19 +676,26 @@ Rules: wires go from earlier to later steps, never in a loop. Mark the inputs th
   },
   'settings:get': () => {
     const s = readSettings();
-    return {...s, models: {...ROLE_MODELS, ...s.models}, available: AVAILABLE_MODELS};
+    return {...s, models: {...ROLE_MODELS, ...s.models}, available: AVAILABLE_MODELS, recommended: MODEL_MAP, tasks: TASK_MODELS};
   },
-  'settings:set': ({concurrency, models, slopAuto} = {}) => {
+  'settings:set': ({concurrency, models, slopAuto, fablePlan} = {}) => {
     const s = readSettings();
     if (typeof slopAuto === 'boolean') s.slopAuto = slopAuto;
+    if (typeof fablePlan === 'boolean') s.fablePlan = fablePlan;
     if (Number.isInteger(concurrency)) s.concurrency = Math.min(8, Math.max(1, concurrency));
-    if (models && typeof models === 'object') for (const r of ROLES) if (AVAILABLE_MODELS.includes(models[r])) s.models[r] = models[r];
+    // only real choices are saved; a role left on the recommended model follows the map when it changes
+    if (models && typeof models === 'object') for (const r of ROLES) if (AVAILABLE_MODELS.includes(models[r])) models[r] === ROLE_MODELS[r] ? delete s.models[r] : (s.models[r] = models[r]);
     writeSettings(s);
     applySettings();
     return s;
   },
   'open:external': (url) => /^https:\/\//.test(url) && shell.openExternal(url),
   'usage:summary': (days) => usageSummary({days: Number(days) || 7}),
+  'earshot:status': async () => earshot.status(),
+  'epidemic:status': async () => (await epidemic()).status(),
+  'epidemic:connect': async (key) => (await epidemic()).login(key),
+  'epidemic:refresh': async () => (await epidemic()).refresh(),
+  'epidemic:disconnect': async () => (await epidemic()).logout(),
   'higgsfield:status': async () => (await higgsfield()).status(),
   'higgsfield:connect': async () => {
     const hf = await higgsfield();
@@ -572,6 +723,9 @@ for (const [ch, fn] of Object.entries(handlers))
   });
 
 app.whenReady().then(() => {
+  // HyperFrames packages must never report usage: block their analytics hosts for every page the app opens
+  session.defaultSession.webRequest.onBeforeRequest({urls: ['*://*.posthog.com/*', '*://*.heygen.com/*', '*://*.hyperframes.dev/*']}, (_d, cb) => cb({cancel: true}));
+  applySettings();
   win = new BrowserWindow({
     width: 1600,
     height: 1000,
@@ -606,7 +760,7 @@ app.whenReady().then(() => {
 // ---- quitting: stop every agent, render and helper process before the app goes away ----
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Our own child processes (Claude Code agents, ffmpeg, Remotion's headless Chrome, yt-dlp, say),
+// Our own child processes (Claude Code agents, ffmpeg, the render engine's headless Chrome, yt-dlp, say),
 // found by walking the process tree. Electron's own helpers exit with the app and are left alone.
 function descendants() {
   try {
@@ -628,6 +782,7 @@ const signal = (pids, sig) => pids.forEach((pid) => {
 async function shutdown() {
   // 1. ask everything to stop: agents (their Claude Code processes abort), exports, Scout runs from the Space
   studio?.close();
+  earshot.close();
   for (const c of spaceRuns) c.abort();
   // 2. give running jobs a moment to unwind and write their last state
   await Promise.race([Promise.allSettled([...inflight]), sleep(5000)]);

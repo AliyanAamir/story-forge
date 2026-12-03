@@ -6,7 +6,8 @@ import {createSdkMcpServer, tool} from '@anthropic-ai/claude-agent-sdk';
 import {z} from 'zod';
 import * as T from './timeline.mjs';
 import * as P from './project.mjs';
-import {director, worker, reviewer, editor, orchestrator, specialist, musicResearcher, soundtrackFinder, directorLead, visualDirector, slopKiller, MODELS} from './agent.mjs';
+import {ROLE_DEFAULTS} from './models.mjs';
+import {director, worker, reviewer, editor, orchestrator, specialist, musicResearcher, soundtrackFinder, directorLead, visualDirector, slopKiller, librarian, MODELS, runnableModel} from './agent.mjs';
 import {lintProject} from './slop.mjs';
 import * as M from './music.mjs';
 import {inspectMedia, watchTimeline} from './analyze.mjs';
@@ -24,19 +25,36 @@ import {JobQueue} from './queue.mjs';
 import {saveTools} from './saves.mjs';
 import {silentRanges} from './silence.mjs';
 import * as C from './canvas.mjs';
-import {readSaved} from './library.mjs';
+import {readSaved, readPreset} from './library.mjs';
 import {logAction} from './activity.mjs';
 import {studyReference} from './inspire.mjs';
-import {skillOptions, builtinDir, pluginDir} from './skills.mjs';
+import {skillOptions, builtinDir, pluginDir, addSkillRepo} from './skills.mjs';
+import * as LB from './librarian.mjs';
+import * as E from './enhance.mjs';
 import {HIGGSFIELD_RULES} from './higgsfield.mjs';
+import {EPIDEMIC_RULES} from './epidemic.mjs';
+import {EARSHOT_RULES, KIND_QUERY} from './earshot.mjs';
+import * as SP from './soundpass.mjs';
+import * as MF from './musicfit.mjs';
+import * as TB from './taste.mjs';
+import * as CR from './critic.mjs';
+import * as SY from './story.mjs';
+import * as IM from './images.mjs';
+const AUDIO_ROLES = new Set(['music', 'soundtrack', 'editor', 'director', 'orchestrator']);
 import {editCaptionWords} from './captionedit.mjs';
 import * as ST from './scenetext.mjs';
 import {cleanMetadata} from './clean.mjs';
 import {matteClip} from './matte.mjs';
+import * as FT from './footage.mjs';
+import * as MK from './motionkeys.mjs';
+import * as GR from './grade.mjs';
 import {renderClipFrames, renderProject, exportStill, renderStills} from './render.mjs';
+import * as Mig from './migrate.mjs';
+import * as SE from './sceneedit.mjs';
+import * as SA from './sceneanim.mjs';
 
 // role -> model id; Builders use the agent module's 'worker' default
-export const ROLE_MODELS = {orchestrator: MODELS.orchestrator, director: MODELS.director, reviewer: MODELS.reviewer, builder: MODELS.worker, editor: MODELS.editor, scout: MODELS.reviewer, specialist: MODELS.specialist, music: MODELS.music, soundtrack: MODELS.soundtrack, visual: MODELS.visual, slop: MODELS.slop};
+export const ROLE_MODELS = {...ROLE_DEFAULTS};
 
 const ROLE_COLORS = {orchestrator: '#f783ac', director: '#ff6b6b', reviewer: '#22b8cf', editor: '#4dabf7', scout: '#51cf66', music: '#ff922b', soundtrack: '#20c997', visual: '#e599f7', slop: '#ff8787'};
 const CUSTOM_COLORS = ['#f06595', '#ff922b', '#94d82d', '#b197fc', '#20c997', '#e599f7'];
@@ -144,12 +162,50 @@ export class Studio extends EventEmitter {
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.set(next);
+    this.footageSoon();
     this.log({agent: actor?.name ?? 'You', agentId: actor?.id, role: actor?.role ?? 'user', kind: 'edit', detail: label});
     return result;
   }
 
   log(entry) {
     logAction({project: this.projectName, ...entry});
+  }
+
+  // Scenes with a subject layer (data-sf-footage="subject") need the footage under them cut out. Makes whichever
+  // cut-outs are missing (cached by source range, so a scene that only moves with its footage costs nothing).
+  async sceneFootage({only, say = () => {}} = {}) {
+    if (this.footageBusy) return this.footageBusy;
+    const run = async () => {
+      let made = 0;
+      for (const c of this.project.clips) {
+        if (c.type !== 'scene' || (only && c.id !== only) || !c.scene || !fs.existsSync(P.sceneFile(this.dir, c.scene))) continue;
+        const todo = FT.missingSubjects(this.dir, this.project, c, fs.readFileSync(P.sceneFile(this.dir, c.scene), 'utf8'));
+        for (const {clip, span} of todo) {
+          // about 0.3 s a frame: a subject layer is for a moment, not a whole take
+          if (clip.duration > 20 * this.project.fps) {
+            say(`${c.scene}: the subject layer covers ${Math.round(clip.duration / this.project.fps)} s of footage, too long to cut out. Keep scenes with a subject layer under 20 s.`);
+            continue;
+          }
+          say(`Cutting the subject out of the footage under ${c.scene} (frames ${span.from}-${span.to})…`);
+          await matteClip(this.dir, clip, {fps: this.project.fps, say, signal: this.abort.signal});
+          made++;
+        }
+      }
+      if (made) {
+        this.emit('scenes');
+        this.emit('project', this.snapshot());
+      }
+      return made;
+    };
+    this.footageBusy = run().finally(() => (this.footageBusy = null));
+    return this.footageBusy;
+  }
+  // after an edit moved a scene or the footage under it: catch its subject layer up in the background
+  footageSoon() {
+    if (!this.project.clips.some((c) => c.type === 'scene')) return;
+    clearTimeout(this.footageTimer);
+    this.footageTimer = setTimeout(() => this.sceneFootage().catch(() => {}), 2500);
+    this.footageTimer.unref?.();
   }
 
   set(next) {
@@ -161,6 +217,7 @@ export class Studio extends EventEmitter {
   undo() {
     const step = this.undoStack.pop();
     if (!step) return;
+    if (step.scene) return this.swapScene(step, this.redoStack, 'Undo');
     this.redoStack.push({project: this.project, label: step.label});
     this.set(step.project);
     this.log({agent: 'You', role: 'user', kind: 'edit', detail: `Undo: ${step.label}`});
@@ -169,16 +226,67 @@ export class Studio extends EventEmitter {
   redo() {
     const step = this.redoStack.pop();
     if (!step) return;
+    if (step.scene) return this.swapScene(step, this.undoStack, 'Redo');
     this.undoStack.push({project: this.project, label: step.label});
     this.set(step.project);
     this.log({agent: 'You', role: 'user', kind: 'edit', detail: `Redo: ${step.label}`});
+  }
+
+  // a scene file edit on the undo stack: put the other version back and keep this one for the way back
+  swapScene(step, other, verb) {
+    const file = P.sceneFile(this.dir, step.scene);
+    other.push({scene: step.scene, source: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '', label: step.label});
+    fs.writeFileSync(file, step.source);
+    this.emit('scenes');
+    this.emit('project', this.snapshot());
+    this.log({agent: 'You', role: 'user', kind: 'edit', detail: `${verb}: ${step.label}`});
+    P.commit(this.dir, `${verb}: ${step.label}`).catch(() => {});
+  }
+
+  // A scene clip's variables (what the scene declares) and this clip's own values for them.
+  sceneVars(clipId) {
+    const {c, file} = this.sceneFile(clipId);
+    return {scene: c.scene, variables: SA.sceneVariables(fs.readFileSync(file, 'utf8')), values: c.vars ?? {}};
+  }
+
+  // New timings for animations inside a scene (from the scene editor): edits [{id, field: at|dur|out, value}]
+  async setSceneAnimation(scene, edits, actor) {
+    const file = P.sceneFile(this.dir, scene);
+    if (!fs.existsSync(file)) throw new Error(`${scene} has not been built yet`);
+    const before = fs.readFileSync(file, 'utf8');
+    const after = SA.setAnimationTimes(before, edits);
+    if (after === before) return;
+    fs.writeFileSync(file, after);
+    this.undoStack.push({scene, source: before, label: `${scene}: animation timing`});
+    this.redoStack = [];
+    this.emit('scenes');
+    this.emit('project', this.snapshot());
+    this.log({agent: actor?.name ?? 'You', role: actor?.role ?? 'user', kind: 'edit', detail: `${scene}: animation timing`});
+    await P.commit(this.dir, `Re-time ${scene}`);
+  }
+
+  // A hand edit to one element inside a scene (from the preview): move, resize or retype it.
+  async editSceneElement(scene, id, patch, actor) {
+    const file = P.sceneFile(this.dir, scene);
+    if (!fs.existsSync(file)) throw new Error(`${scene} has not been built yet`);
+    const before = fs.readFileSync(file, 'utf8');
+    const after = SE.editElement(before, id, patch);
+    if (after === before) return;
+    fs.writeFileSync(file, after);
+    const what = 'text' in patch ? 'text' : 'scale' in patch || 'fontSize' in patch ? 'size' : patch.style ? Object.keys(patch.style).join(', ') : 'position';
+    this.undoStack.push({scene, source: before, label: `${scene}: ${what} of #${id}`});
+    this.redoStack = [];
+    this.emit('scenes');
+    this.emit('project', this.snapshot());
+    this.log({agent: actor?.name ?? 'You', role: actor?.role ?? 'user', kind: 'edit', detail: `${scene}: ${what} of #${id}`});
+    await P.commit(this.dir, `Edit ${scene}`);
   }
 
   // ---- the words inside motion-graphic scenes, editable without rebuilding the scene ----
   sceneFile(clipId) {
     const c = this.project.clips.find((x) => x.id === clipId);
     if (!c || c.type !== 'scene') throw new Error('Not a motion-graphic clip');
-    const file = path.join(this.dir, 'scenes', `${c.scene}.tsx`);
+    const file = P.sceneFile(this.dir, c.scene);
     if (!fs.existsSync(file)) throw new Error(`${c.scene} has not been built yet`);
     return {c, file};
   }
@@ -208,6 +316,7 @@ export class Studio extends EventEmitter {
     const ops = {
       addClip: (p) => T.addClip(p, args.clip),
       updateClip: (p) => T.updateClip(p, args.id, args.patch),
+      setLook: (p) => T.setLook(p, args.look),
       trimClip: (p) => T.trimClip(p, args.id, args.edges),
       splitClip: (p) => T.splitClip(p, args.id, args.frame),
       deleteClips: (p) => T.deleteClips(p, args.ids, {ripple: args.ripple}),
@@ -266,6 +375,19 @@ export class Studio extends EventEmitter {
     } catch {
       return null;
     }
+  }
+  // what music fitting needs to know about a track: length, tempo, drops, onsets (from the cached waveform)
+  trackFacts(src) {
+    const m = this.project.media.find((x) => x.src === src);
+    const peaks = this.peaksOf(src);
+    if (!m || !peaks) return null;
+    const onsets = SM.beatsFromPeaks(peaks, {from: 0, seconds: m.duration});
+    return {src, duration: m.duration, bpm: SM.tempoOf(onsets), drops: dropsIn(peaks, 0, m.duration, {count: 4}), onsets};
+  }
+  // the story's payoff (story.json: a beat named payoff or reveal), in timeline seconds
+  payoffSecond() {
+    const b = (SP.readStory(this.dir)?.beats ?? []).find((x) => /^(payoff|reveal)$/i.test(x.name ?? x.beat ?? ''));
+    return b ? (b.frame != null ? b.frame / this.project.fps : b.at ?? null) : null;
   }
   async wordsOf(src) {
     return cachedWords(this.dir, src) ?? (await transcribe(this.dir, src)).words;
@@ -458,6 +580,7 @@ export class Studio extends EventEmitter {
   async subjectMatte(clipId, {subject = 'person', text, actor, say = () => {}} = {}) {
     const c = this.project.clips.find((x) => x.id === clipId);
     if (!c) throw new Error(`No clip ${clipId}`);
+    if (c.ramp) throw new Error('A speed-ramped clip cannot have its subject cut out; remove the ramp first (speed_ramp preset none)');
     const m = await matteClip(this.dir, c, {fps: this.project.fps, subject, say, signal: this.abort.signal});
     const info = await P.probe(m.file);
     if (!this.project.media.some((x) => x.src === m.src)) this.apply((p) => ({...p, media: [...p.media, {src: m.src, type: 'video', duration: info.duration, width: info.width, height: info.height, hasAudio: false, hasAlpha: true, thumb: null}]}), `${actor?.name ?? 'You'}: subject cut-out`, actor);
@@ -558,7 +681,9 @@ export class Studio extends EventEmitter {
     return [...this.agents.values()].reverse().map((a) => ({...a, log: a.log.slice(-60)}));
   }
 
-  spawn(role, name, {parent, purpose} = {}) {
+  spawn(role, name, {parent, purpose, model} = {}) {
+    // a job with its own routing (core/models.mjs TASK_MODELS) overrides the role's model
+    const pick = runnableModel(model ?? this.models[role]);
     if (this.closed) throw new Error('Storyforge is quitting');
     // a Run again / Continue picks the same card back up instead of adding a new one; its earlier runs stay in its log
     const re = this.reuseCard;
@@ -570,7 +695,7 @@ export class Studio extends EventEmitter {
       delete old.inbox;
       old.status = 'running';
       old.startedAt = Date.now();
-      old.model = this.models[role] ?? old.model;
+      old.model = pick ?? old.model;
       old.log.push({type: 'restart', text: re.mode === 'continue' ? 'Continued where it stopped' : 'Run again from the start', at: Date.now()});
       // newest-active order: move it to the end of the map so it lists first
       this.agents.delete(old.id);
@@ -584,7 +709,7 @@ export class Studio extends EventEmitter {
     // fixed colours match the roster and @tags (ui/api.ts agentColor); builders vary so parallel cursors stay apart
     const custom = role === 'editor' && name !== 'Editor';
     const color = custom || role === 'specialist' ? CUSTOM_COLORS[nameHash(name) % CUSTOM_COLORS.length] : role === 'builder' ? COLORS[this.colorIndex++ % COLORS.length] : ROLE_COLORS[role];
-    const agent = {id, role, name, model: this.models[role], color, status: 'running', log: [], focus: null, startedAt: Date.now(), ...(parent && {parent: parent.id, parentName: parent.name}), ...(purpose && {purpose})};
+    const agent = {id, role, name, model: pick, color, status: 'running', log: [], focus: null, startedAt: Date.now(), ...(parent && {parent: parent.id, parentName: parent.name}), ...(purpose && {purpose})};
     this.agents.set(id, agent);
     this.saveAgents();
     this.log({agent: name, agentId: id, role, kind: 'start', model: agent.model, detail: purpose ?? (parent ? `Started by ${parent.name}` : `${role} started`), ...(parent && {parent: parent.name})});
@@ -767,6 +892,12 @@ export class Studio extends EventEmitter {
     try {
       for await (const e of stream) {
         if (e.type === 'tool') onTool?.(e);
+        // an agent writing a scene file: its cursor goes to that motion graphic on the stage and the timeline
+        if (e.type === 'tool' && /^(Edit|Write|MultiEdit)$/.test(e.tool) && e.file) {
+          const name = e.file.match(/scenes\/([A-Za-z0-9]\w*)\.html$/)?.[1];
+          const c = name && this.project.clips.find((x) => x.type === 'scene' && x.scene === name);
+          if (c) this.emit('gesture', {id: `${agent.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, agentId: agent.id, name: agent.name, role: agent.role, color: agent.color, kind: 'update', clipId: c.id, from: {start: c.start, duration: c.duration, track: c.track}, to: {start: c.start, duration: c.duration, track: c.track}, scene: name});
+        }
         this.update(agent, e);
         if (e.type === 'text') said = e.text;
         if (e.type === 'done') result = {...e, text: said};
@@ -816,13 +947,21 @@ export class Studio extends EventEmitter {
     }
     const extra = skillOptions(this.disabledSkills, {role: agent?.role === 'editor' && agent?.name !== 'Editor' ? 'editor' : agent?.role, capabilities: agent?.capabilities, topic, requires: {higgsfield: !!this.higgsfield?.ready}});
     if (generate && agent) Object.assign(extra, this.generators(agent));
+    // licensed music and sound effects for the agents that score and cut the video
+    if (agent && AUDIO_ROLES.has(agent.role)) {
+      for (const es of [this.soundLibrary(agent), this.ears()]) {
+        if (!es.connectors) continue;
+        extra.connectors = {servers: {...extra.connectors?.servers, ...es.connectors.servers}, tools: [...(extra.connectors?.tools ?? []), ...es.connectors.tools]};
+        extra.systemAddendum = [extra.systemAddendum, es.systemAddendum].filter(Boolean).join('\n\n');
+      }
+    }
     // a locked character reaches every agent, so no shot drifts from the look
     const lock = this.characterNote();
     if (lock) extra.systemAddendum = [extra.systemAddendum, lock].filter(Boolean).join('\n\n');
     return {cwd: this.dir, auth: this.auth, abortController, extra};
   }
 
-  // the locked characters' images, handed to builders like user assets so they can staticFile() them
+  // the locked characters' images, handed to builders like user assets so they can use them as public/ files
   characterAssets(have = []) {
     const srcs = (this.project.characters ?? []).flatMap((c) => [c.cutout, ...c.refs]).filter(Boolean);
     return this.resolveAssets([...new Set(srcs)].filter((s) => !have.some((a) => a.src === s)));
@@ -835,7 +974,7 @@ export class Studio extends EventEmitter {
     return `Character lock: these characters must look exactly the same in every shot (face style, hair, outfit, colours, accessories, proportions). Never redesign them.
 ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. References: ${c.refs.join(', ')}${c.cutout ? `; clean cut-out: ${c.cutout}` : ''}`).join('\n')}
 - Generating (Higgsfield): upload the references with upload_to_higgsfield and pass them as the first references of every generation that shows the character; say in the prompt what to take from them (look and outfit) and what to ignore (backdrop).
-- Motion graphics: use the cut-out (or the reference) via staticFile, never a redrawn version.
+- Motion graphics: use the cut-out (or the reference) as <img src="public/...">, never a redrawn version.
 - Frame treatments (aura, blank frames) go on the locked main character's cut-out.`;
   }
 
@@ -882,6 +1021,45 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     return {connectors: {servers: {higgsfield: server}, tools: names}, systemAddendum: HIGGSFIELD_RULES(hf.status())};
   }
 
+  // Epidemic Sound for the music team, the Editor, the Director and the Orchestrator, while a key is connected.
+  soundLibrary(agent) {
+    const es = this.epidemic;
+    if (!es?.connected) return {};
+    if (Date.now() - (es.checkedAt ?? 0) > 30 * 60 * 1000) es.refresh().catch(() => {});
+    if (!es.ready) return {};
+    const {server, names} = es.agentServer({
+      dir: this.dir,
+      importFile: async (file) => {
+        const {media} = await this.importMedia([file], {actor: agent});
+        return this.project.media.find((m) => m.src === media[0]) ?? {src: media[0]};
+      },
+      onDownload: (name) => this.log({agent: agent.name, agentId: agent.id, role: agent.role, kind: 'note', detail: `epidemic ${name}`}),
+    });
+    return {connectors: {servers: {epidemic: server}, tools: names}, systemAddendum: EPIDEMIC_RULES};
+  }
+
+  // Earshot's ears (listening tools) for the agents that score and cut, while it is installed.
+  ears() {
+    const ea = this.earshot;
+    if (!ea?.available) return {};
+    const {server, names} = ea.agentServer();
+    return {connectors: {servers: {earshot: server}, tools: names}, systemAddendum: EARSHOT_RULES};
+  }
+
+  // The sound gate for a file from outside (a search, Epidemic, the media bin). Without Earshot it passes: the
+  // trim and level checks of prepareEffect still apply.
+  async gateSound(file, {kind, query, source} = {}) {
+    const ea = this.earshot;
+    if (!ea?.available) return {ok: true, why: [], skipped: true};
+    const sampleRate = await P.probe(file).then((x) => x.sampleRate ?? x.audioSampleRate).catch(() => undefined);
+    try {
+      return await ea.gate(file, {kind, query, source, sampleRate});
+    } catch (err) {
+      // a broken listener must not stop the edit: say so and let the file through
+      return {ok: true, why: [], error: err.message};
+    }
+  }
+
   // Stop one running agent (and the agents it started). The rest of the team keeps working.
   stopAgent(id) {
     const a = this.agents.get(id);
@@ -899,7 +1077,64 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   // Director (Fable) turns a brief + blended directions into a shot list for the user to approve.
   // Only media that is really in this project's bin can be handed to agents.
   resolveAssets(srcs = []) {
-    return srcs.map((src) => this.project.media.find((m) => m.src === src)).filter(Boolean).map(({src, type, width, height, duration}) => ({src, type, width, height, duration}));
+    return srcs.map((src) => this.refAsset(src) ?? this.project.media.find((m) => m.src === src)).filter(Boolean).map(({src, type, width, height, duration, file}) => ({src, type, width, height, duration, ...(file && {file})}));
+  }
+
+  // ---- reference images attached to a prompt: seen by the agents, never placed in the video ----
+  get attachDir() {
+    return path.join(this.dir, '.cache', 'attachments');
+  }
+  refAsset(src) {
+    const m = /^ref:([\w.-]+\.jpg)$/.exec(String(src));
+    if (!m) return null;
+    const file = path.join(this.attachDir, m[1]);
+    return fs.existsSync(file) ? {src, type: 'reference', file} : null;
+  }
+  // files from disk ({paths}) or pasted bytes ({data: [{name, base64}]}): a model-ready JPEG plus the original
+  async attach({paths = [], data = []} = {}) {
+    fs.mkdirSync(this.attachDir, {recursive: true});
+    const out = [];
+    const add = async (orig, name) => {
+      const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      const jpg = path.join(this.attachDir, `${id}.jpg`);
+      await IM.toJpeg(orig, jpg);
+      fs.writeFileSync(`${jpg}.json`, JSON.stringify({orig: path.basename(orig), name}));
+      out.push({src: `ref:${id}.jpg`, name: String(name).slice(0, 80), thumb: `data:image/jpeg;base64,${fs.readFileSync(jpg).toString('base64')}`});
+    };
+    for (const f of paths.slice(0, IM.MAX_IMAGES)) {
+      if (!IM.IMAGE_EXT.test(f) || !fs.existsSync(f)) throw new Error(`${path.basename(String(f))} is not an image`);
+      const keep = path.join(this.attachDir, `orig-${Date.now().toString(36)}-${path.basename(f).replace(/[^\w.-]+/g, '_')}`);
+      fs.copyFileSync(f, keep);
+      await add(keep, path.basename(f));
+    }
+    for (const d of data.slice(0, IM.MAX_IMAGES)) {
+      const buf = Buffer.from(String(d.base64 ?? ''), 'base64');
+      if (!buf.length || buf.length > 25e6) throw new Error('That image is empty or over 25 MB');
+      const ext = /png/.test(d.type ?? '') ? '.png' : /webp/.test(d.type ?? '') ? '.webp' : /gif/.test(d.type ?? '') ? '.gif' : '.jpg';
+      const keep = path.join(this.attachDir, `orig-${Date.now().toString(36)}-pasted${ext}`);
+      fs.writeFileSync(keep, buf);
+      await add(keep, d.name || 'Pasted image');
+    }
+    return out;
+  }
+  // "Use in the video": the original of an attached reference goes into the media bin
+  async attachToBin(src) {
+    const r = this.refAsset(src);
+    if (!r) throw new Error('That attachment is gone');
+    let file = r.file;
+    try {
+      const o = JSON.parse(fs.readFileSync(`${r.file}.json`, 'utf8'));
+      const orig = path.join(this.attachDir, path.basename(o.orig));
+      // the full-quality original under its own name, so the bin shows "logo.png", not an id
+      if (fs.existsSync(orig)) {
+        file = path.join(this.attachDir, 'named', path.basename(o.name).replace(/[^\w.-]+/g, '_') || path.basename(orig));
+        if (!IM.IMAGE_EXT.test(file)) file += path.extname(orig);
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.copyFileSync(orig, file);
+      }
+    } catch {}
+    const {media} = await this.importMedia([file]);
+    return media[0];
   }
 
   async plan({brief, directions = [], assets = []}) {
@@ -922,11 +1157,24 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   async buildRun({plan, at}) {
     // (parent, when a Director started it, is read by build() for the slop check)
     let start = at ?? T.projectDuration(this.project);
-    const shots = plan.shots.map((s) => ({...s, name: s.name.replace(/[^A-Za-z0-9]/g, '') || 'Scene'}));
+    // a scene name is a file name and a JavaScript export: letters and digits, starting with a capital letter
+    const sceneName = (raw) => {
+      const n = String(raw).replace(/[^A-Za-z0-9]/g, '') || 'Scene';
+      return /^[A-Z]/.test(n) ? n : /^[a-z]/.test(n) ? n[0].toUpperCase() + n.slice(1) : `S${n}`;
+    };
+    const shots = plan.shots.map((s) => ({...s, name: sceneName(s.name), was: s.name.replace(/[^A-Za-z0-9]/g, '')}));
     this.apply((p) => {
       let n = {...p, style: plan.style || p.style};
       for (const s of shots) {
-        const existing = n.clips.find((c) => c.type === 'scene' && c.scene === s.name);
+        let existing = n.clips.find((c) => c.type === 'scene' && c.scene === s.name);
+        // a scene built under its old digit-first name keeps its place and takes the valid name
+        const old = !existing && s.was !== s.name && n.clips.find((c) => c.type === 'scene' && c.scene === s.was);
+        if (old) {
+          const from = P.sceneFile(this.dir, s.was);
+          if (fs.existsSync(from)) fs.writeFileSync(P.sceneFile(this.dir, s.name), P.renameScene(fs.readFileSync(from, 'utf8'), s.was, s.name)), fs.rmSync(from);
+          n = {...n, clips: n.clips.map((c) => (c.id === old.id ? {...c, scene: s.name, name: c.name === s.was ? s.name : c.name} : c))};
+          existing = n.clips.find((c) => c.id === old.id);
+        }
         if (existing) {
           n = T.updateClip(n, existing.id, {brief: s.brief});
           s.clipId = existing.id;
@@ -947,6 +1195,28 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     return P.commit(this.dir, `Generate: ${plan.title}`);
   }
 
+  // Old (Remotion) scenes on the timeline, rebuilt as HyperFrames scenes by builders. A scene that still fails the
+  // scene check afterwards is marked needsRebuild (its clip shows a placeholder and exports transparent).
+  async convertScenes() {
+    const todo = Mig.pending(this.dir, this.project);
+    if (!todo.length) return {converted: [], failed: []};
+    const shots = todo.map((t) => {
+      const c = this.project.clips.find((x) => x.id === t.clipId);
+      return {name: t.name, clipId: t.clipId, brief: c?.brief || `The ${t.name} scene, as it was`, durationInFrames: c?.duration ?? 90, source: fs.readFileSync(t.file, 'utf8')};
+    });
+    await pool(shots, this.concurrency, (s) => this.buildScene(s, this.project.style ?? '', Mig.conversionNotes(s.name, s.source)));
+    const converted = [], failed = [];
+    for (const s of shots) ((fs.existsSync(P.sceneFile(this.dir, s.name)) && !(await P.checkScene(this.dir, s.name)).length) ? converted : failed).push(s.name);
+    this.apply((p) => ({...p, clips: p.clips.map((c) => (c.type === 'scene' && (failed.includes(c.scene) || converted.includes(c.scene)) ? {...c, needsRebuild: failed.includes(c.scene) || undefined} : c))}), `Converted ${converted.length} scene${converted.length === 1 ? '' : 's'} to HyperFrames`);
+    this.emit('scenes');
+    await P.commit(this.dir, `Convert scenes to HyperFrames: ${converted.join(', ') || 'none'}${failed.length ? ` (failed: ${failed.join(', ')})` : ''}`);
+    return {converted, failed};
+  }
+
+  pendingConversion() {
+    return Mig.pending(this.dir, this.project).map((t) => t.name);
+  }
+
   async buildScene(shot, style, notes, assets = []) {
     const agent = this.spawn('builder', `Builder · ${shot.name}`);
     this.retryable(agent, () => this.buildScene(shot, style, notes, assets).then(() => P.commit(this.dir, `Retry: ${shot.name}`)), {kind: 'scene', args: {shot, style, notes, assets}});
@@ -954,14 +1224,21 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     const clip = this.project.clips.find((c) => c.id === shot.clipId);
     const {fps, width, height} = this.project;
     const look = this.sceneEyes(agent, shot);
+    // frames from the user's top reels for this scene, so the Builder sees the bar it has to meet
+    let refs = [];
     try {
-      const run = (extraNotes) => this.drive(agent, worker({...this.common(agent, `${shot.brief}\n${notes ?? ''}`), model: agent.model, rules: this.rules[agent.role], style, shot: {...shot, durationInFrames: clip?.duration ?? shot.durationInFrames}, fps, width, height, notes: [notes, extraNotes].filter(Boolean).join('\n\n'), assets: [...assets, ...this.characterAssets(assets)], mcpServers: {scene: look.server}, mcpTools: look.names}));
+      refs = TB.refsFor(TB.readCards(), {brief: `${shot.brief}\n${notes ?? ''}`, style, exemplars: SP.readStory(this.dir)?.exemplars ?? []});
+      if (refs.length) this.update(agent, {type: 'text', text: `Looking at ${refs.length} Taste Base reference${refs.length > 1 ? 's' : ''}: ${refs.map((r) => r.label.match(/"([^"]+)"/)?.[1] ?? 'reference').join(', ')}`});
+    } catch {}
+    try {
+      const run = (extraNotes) => this.drive(agent, worker({...this.common(agent, `${shot.brief}\n${notes ?? ''}`), model: agent.model, rules: this.rules[agent.role], style, shot: {...shot, durationInFrames: clip?.duration ?? shot.durationInFrames}, fps, width, height, notes: [notes, extraNotes].filter(Boolean).join('\n\n'), assets: [...assets, ...this.characterAssets(assets)], refs, mcpServers: {scene: look.server}, mcpTools: look.names}));
       await run();
-      // a missing package breaks the preview and export: send it straight back once
-      const bad = P.badImports(this.dir, shot.name);
+      await this.sceneFootage({only: shot.clipId, say: (text) => this.update(agent, {type: 'text', text})}).catch(() => {});
+      // a scene that breaks the render contract breaks the preview and export: send it straight back once
+      const bad = await P.checkScene(this.dir, shot.name);
       if (bad.length) {
-        this.update(agent, {type: 'text', text: `Fixing imports that are not available: ${bad.join(', ')}`});
-        await run(`scenes/${shot.name}.tsx imports ${bad.join(', ')}, which are not installed. Remove them: use only react, remotion and @remotion/google-fonts/<FontName>.`);
+        this.update(agent, {type: 'text', text: `Fixing ${bad.length} problem${bad.length > 1 ? 's' : ''} in the scene file`});
+        await run(`scenes/${shot.name}.html breaks the scene rules:\n${bad.map((b) => `- ${b}`).join('\n')}\nFix every one, then preview again.`);
       }
     } catch {
       return; // already shown on the agent's card; other builders keep going
@@ -977,6 +1254,10 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     let looks = 0;
     const jpeg = (file) => ({type: 'image', data: fs.readFileSync(file).toString('base64'), mimeType: 'image/jpeg'});
     const tools = [
+      tool('check_scene', 'Check your scene file against the render contract (HyperFrames lint plus the scene rules): returns each problem with its fix, or "No problems". Cheap: call it before preview_scene.', {}, async () => {
+        const bad = await P.checkScene(this.dir, shot.name);
+        return {content: [{type: 'text', text: bad.length ? bad.map((b) => `- ${b}`).join('\n') : 'No problems.'}]};
+      }),
       tool('preview_scene', 'Render 4 frames of your scene as it plays on the timeline (footage under it, captions over it) and look at them. Call it once after writing the scene; fix what looks wrong; call it once more after a fix. Returns the frames, or the render error if the scene does not compile.', {}, async () => {
         if (++looks > 3) return {content: [{type: 'text', text: 'Preview limit for this run reached: finish now.'}]};
         P.syncScenes(this.dir);
@@ -984,6 +1265,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         if (!c) return {content: [{type: 'text', text: 'The scene is not on the timeline (it may have been deleted).'}], isError: true};
         const at = [0.1, 0.4, 0.7, 0.95].map((f) => Math.min(c.start + c.duration - 1, c.start + Math.round(c.duration * f)));
         try {
+          await this.sceneFootage({only: c.id, say: (text) => this.update(agent, {type: 'text', text})});
           const stills = await renderStills(this.dir, this.project, at, {width: 400, sub: `preview-${shot.name}`});
           this.update(agent, {type: 'text', text: `Looked at its frames (${looks})`});
           return {content: [{type: 'text', text: `Frames of your scene at scene frames ${at.map((f) => f - c.start).join(', ')} of ${c.duration}, in order:`}, ...stills.map((st) => jpeg(st.file))]};
@@ -996,7 +1278,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   }
 
   async review(shots, style) {
-    const built = shots.filter((s) => fs.existsSync(path.join(this.dir, 'scenes', `${s.name}.tsx`)));
+    const built = shots.filter((s) => fs.existsSync(P.sceneFile(this.dir, s.name)));
     if (!built.length) return;
     const agent = this.spawn('reviewer', 'Reviewer');
     this.retryable(agent, () => this.review(shots, style).then(() => P.commit(this.dir, 'Retry: review')), {kind: 'review', args: {shots, style}});
@@ -1004,6 +1286,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       this.update(agent, {type: 'text', text: 'Rendering frames to inspect…'});
       P.syncScenes(this.dir);
       const clips = built.map((s) => this.project.clips.find((c) => c.id === s.clipId)).filter(Boolean);
+      await this.sceneFootage().catch(() => {});
       await renderClipFrames(this.dir, this.project, clips);
       const r = await this.drive(agent, reviewer({...this.common(agent, style), model: agent.model, rules: this.rules[agent.role], style, shots: built}), (e) => {
         const hit = built.find((s) => e.file.includes(s.name));
@@ -1045,16 +1328,36 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   finishTools(agent, {edit} = {}) {
     edit ??= (label, fn) => this.apply(fn, `${agent.name}: ${label}`, agent);
     const fps = () => this.project.fps;
+    const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+    const focus = (clipId) => this.update(agent, {type: 'focus', clipId});
     // Recorded CC0 effects from the pack; each use of a kind takes the next recording, so repeats don't sound identical.
     // The old synthesized effect is only a fallback for a kind the pack lacks.
-    const placeSfx = async (kind, frame, volume = 0.5, {file: own, peak: ownPeak, name: ownName} = {}) => {
+    const placeSfx = async (kind, frame, volume = 0.5, {file: own, peak: ownPeak, name: ownName, bank, dur, apex} = {}) => {
       const used = this.project.clips.filter((c) => c.role === 'sfx' && c.name === `SFX ${kind}`).length;
+      // Earshot's bank first: a designed take measured on pro films, a new one for every use of the kind
+      const ea = this.earshot;
+      const pick = !own && ea?.available ? (bank ? {sound: bank} : await ea.pick(kind, used).catch(() => null)) : null;
+      if (pick) {
+        try {
+          const tag = `${pick.sound.replace(/[^\w]+/g, '-')}${pick.seed ? `-s${pick.seed}` : ''}${dur ? `-d${Math.round(dur * 100)}` : ''}${apex ? `-a${Math.round(apex * 100)}` : ''}`;
+          const out = path.join(this.dir, '.cache', 'earshot', `es-${tag}.wav`);
+          const r = fs.existsSync(`${out}.json`) ? JSON.parse(fs.readFileSync(`${out}.json`, 'utf8')) : await ea.render(pick.sound, out, {seed: pick.seed, dur, apex});
+          fs.writeFileSync(`${out}.json`, JSON.stringify(r));
+          own = r.file;
+          ownPeak = r.peak;
+          ownName = `sfx-${tag}.wav`;
+        } catch (err) {
+          if (bank) throw err;
+        }
+      }
       const t = own ? null : FX.take(kind, used);
       let m, peak;
       if (own) (m = await this.soundFile(ownName, (file) => fs.copyFileSync(own, file))), (peak = ownPeak);
       else if (t) (m = await this.soundFile(`sfx-${kind}-${path.basename(t.file, '.mp3')}.mp3`, (file) => fs.copyFileSync(t.path, file))), (peak = t.peak);
       else {
         if (!SFX[kind]) throw new Error(`No ${kind} sound effect; use search for anything else`);
+        // the code-synthesized effects are the cheap sound: never in a video once Earshot is installed
+        if (ea?.available) throw new Error(`No good ${kind} effect available; use search with precise words or an Epidemic effect`);
         m = await this.soundFile(`sfx-${kind}.wav`, (file) => {
           const r = makeSfx(kind);
           writeWav(file, r.L, r.R);
@@ -1082,9 +1385,25 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         edit('theme', (p) => T.setTheme(p, theme));
         return this.project.theme;
       })),
-      tool('set_look', 'The finish over the footage: colour grade, film grain, vignette. Subtle wins (grain 0.3-0.5, vignette 0.3-0.5).', {
+      tool('set_look', `The finish over all the footage: a colour grade, film grain, vignette. grade names a starting point: ${GR.GRADE_GUIDE}. The sliders then move it: exposure (stops, -1.5 to 1.5), contrast and saturation (multipliers, 1 = as graded), temperature (-1 cold to 1 warm), tint (-1 green to 1 magenta), fade (0-1: lifts the blacks to a matte finish), and split-toning with shadows / highlights colours mixed by split (0-1). Grade for the skin first: if the face goes orange, grey or green the grade is wrong, pull temperature, saturation or split back. subject "natural" leaves cut-out speakers in their real colour while the room takes the grade. Subtle wins (grain 0.3-0.5, vignette 0.3-0.5, split under 0.5). One grade for the whole video; use grade_clip only to match a shot that was filmed differently.`, {
         grade: z.enum(T.GRADES).optional(), grain: z.number().min(0).max(1).optional(), vignette: z.number().min(0).max(1).optional(), contrast: z.number().min(0.5).max(1.6).optional(), saturation: z.number().min(0).max(2).optional(),
+        exposure: z.number().min(-1.5).max(1.5).optional(), temperature: z.number().min(-1).max(1).optional(), tint: z.number().min(-1).max(1).optional(), fade: z.number().min(0).max(1).optional(),
+        shadows: hex.nullable().optional(), highlights: hex.nullable().optional(), split: z.number().min(0).max(1).optional(), subject: z.enum(['same', 'natural']).optional(),
       }, guard(async (look) => (edit('look', (p) => T.setLook(p, look)), this.project.look))),
+      tool('grade_clip', 'Give one footage or picture clip its own grade instead of the video look: to match a shot filmed in different light to the others, or to set one moment apart (a flashback in mono, a cold cutaway). Same fields as set_look. clear: true returns the clip to the video look.', {
+        id: z.string(), clear: z.boolean().optional(), grade: z.enum(T.GRADES).optional(), contrast: z.number().min(0.5).max(1.6).optional(), saturation: z.number().min(0).max(2).optional(),
+        exposure: z.number().min(-1.5).max(1.5).optional(), temperature: z.number().min(-1).max(1).optional(), tint: z.number().min(-1).max(1).optional(), fade: z.number().min(0).max(1).optional(),
+        shadows: hex.optional(), highlights: hex.optional(), split: z.number().min(0).max(1).optional(),
+      }, guard(async ({id, clear, ...g}) => {
+        const c = this.project.clips.find((x) => x.id === id);
+        if (!c) throw new Error(`No clip ${id}`);
+        focus(id);
+        edit(`grade on ${id}`, (p) => T.updateClip(p, id, {grade: clear ? null : {...(c.grade ?? {}), ...g}}));
+        // the cut-out of this clip takes the same grade, so the speaker and the room stay one picture
+        const twin = this.project.clips.find((x) => x.matteOf === id);
+        if (twin) edit(`grade on ${twin.id}`, (p) => T.updateClip(p, twin.id, {grade: clear ? null : {...(c.grade ?? {}), ...g}}));
+        return {grade: this.project.clips.find((x) => x.id === id).grade ?? null};
+      })),
       tool('smooth_cuts', 'Polish pass on the main footage track: every cut to a different take/shot gets a real transition (rotating kinds for the style), jump cuts inside one take alternate a punch-in so they read as a camera change, long shots get a slow push-in. sfx=true also lays an effect on each whip/zoom/flash/glitch transition (off by default). Run it after the cut is locked; re-run after re-ordering.', {
         style: z.enum(['energetic', 'smooth', 'minimal', 'slides']).optional().describe('energetic = whips, zooms, flashes (reels); smooth = crossfades, blurs, light leaks; minimal = short crossfades; slides = smooth in-frame slides and inset panels (lists, sequences, before/after)'),
         frames: z.number().int().min(2).max(30).optional(), sfx: z.boolean().optional().describe('Default false: a sound on every transition is the tell-tale AI edit. Add effects only on the few real moments with add_sfx.'), track: z.string().optional(),
@@ -1102,7 +1421,8 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       tool('add_captions', 'Word-by-word captions for everything spoken on the timeline, exactly as said and timed to each word (from the transcripts). Replaces earlier captions. Styles: pop (bold viral, the spoken word lifts in the accent colour), karaoke (sentence, spoken words light up), boxed (accent box behind the spoken word), stack (1-2 huge words), minimal (clean sentence case). y = vertical centre as a fraction of the height (0.68-0.75 for vertical video clears the face and the platform UI).', {
         style: z.enum(['pop', 'karaoke', 'boxed', 'stack', 'minimal']).optional(), highlight: z.array(z.string()).optional().describe('Key words always shown in the second accent colour'), y: z.number().min(0.1).max(0.9).optional(),
         font: z.string().optional().describe('Caption font from the font guide, matching the video\'s mood (default: the theme display font)'),
-      }, guard(async ({style = 'pop', highlight = [], y = 0.7, font}) => {
+        glow: z.number().min(0).max(1).optional().describe('A soft bloom of light around the words instead of the black outline (0.5-0.8 reads as lit type; best with minimal or karaoke)'), focus: z.boolean().optional().describe('Each line pulls into focus like a lens as it arrives'),
+      }, guard(async ({style = 'pop', highlight = [], y = 0.7, font, glow, focus}) => {
         this.update(agent, {type: 'text', text: 'Listening to the cut for captions…'});
         const words = await captionWords(this.dir, this.project);
         if (!words.length) throw new Error('Nothing spoken on the timeline to caption');
@@ -1115,7 +1435,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
           n = {...n, tracks: n.tracks.filter((t) => t.name !== 'Captions' || n.clips.some((c) => c.track === t.id))};
           const t = T.addTrack(n, 'video');
           n = T.updateTrack(t.project, t.track.id, {name: 'Captions'});
-          const r = T.addClip(n, {type: 'captions', name: 'Captions', track: t.track.id, start, duration: end - start, words: rel, captionStyle: style, highlight, captionY: y, ...(font && {captionFont: font})});
+          const r = T.addClip(n, {type: 'captions', name: 'Captions', track: t.track.id, start, duration: end - start, words: rel, captionStyle: style, highlight, captionY: y, ...(glow ? {captionGlow: glow} : {}), ...(focus ? {captionFocus: true} : {}), ...(font && {captionFont: font})});
           id = r.clip.id;
           return r.project;
         });
@@ -1124,8 +1444,8 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       tool('edit_captions', 'Fix the words inside the captions without re-transcribing: correct misheard words or names (e.g. find "AHS" replace "AI", find "GenVis" replace "ZENVEUS"), merge or split words, remove a word (replace with ""), and stretch words too short to read. A replacement keeps the timing of the words it replaces. find matches a word or a phrase, case and punctuation ignored; near (seconds on the timeline) picks one hit when the word appears more than once, all=true changes every hit. min_word_seconds makes short words stay on screen at least that long, using the pause after them. list=true returns the caption lines with their times (to check spellings first). Also set highlight words, style or height here without rebuilding.', {
         replacements: z.array(z.object({find: z.string().min(1), replace: z.string(), near: z.number().min(0).optional(), all: z.boolean().optional()})).max(60).optional(),
         min_word_seconds: z.number().min(0).max(1.5).optional(), list: z.boolean().optional(),
-        highlight: z.array(z.string()).optional(), style: z.enum(['pop', 'karaoke', 'boxed', 'stack', 'minimal']).optional(), y: z.number().min(0.05).max(0.95).optional(), font: z.string().optional().describe('Caption font'), color: z.string().optional().describe('Words colour #rrggbb'), accent: z.string().optional().describe('Spoken/highlight word colour #rrggbb'), box: z.boolean().optional().describe('A box behind the caption line'), id: z.string().optional().describe('Captions clip id (default: the first captions clip)'),
-      }, guard(async ({replacements = [], min_word_seconds, list, highlight, style, y, font, color, accent, box, id}) => {
+        highlight: z.array(z.string()).optional(), style: z.enum(['pop', 'karaoke', 'boxed', 'stack', 'minimal']).optional(), y: z.number().min(0.05).max(0.95).optional(), font: z.string().optional().describe('Caption font'), glow: z.number().min(0).max(1).optional().describe('Soft light around the words (0 turns it off)'), focus: z.boolean().optional().describe('Lines pull into focus as they arrive'), color: z.string().optional().describe('Words colour #rrggbb'), accent: z.string().optional().describe('Spoken/highlight word colour #rrggbb'), box: z.boolean().optional().describe('A box behind the caption line'), id: z.string().optional().describe('Captions clip id (default: the first captions clip)'),
+      }, guard(async ({replacements = [], min_word_seconds, list, highlight, style, y, font, color, accent, box, id, glow, focus}) => {
         const c = this.project.clips.find((x) => x.type === 'captions' && (!id || x.id === id));
         if (!c) throw new Error('No captions on the timeline: call add_captions first');
         const sec = (f) => +((c.start + f) / fps()).toFixed(2);
@@ -1136,6 +1456,8 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         if (style) patch.captionStyle = style;
         if (y !== undefined) patch.captionY = y;
         if (font) patch.captionFont = font;
+        if (glow !== undefined) patch.captionGlow = glow;
+        if (focus !== undefined) patch.captionFocus = focus;
         if (color) patch.captionColor = color;
         if (accent) patch.captionAccent = accent;
         if (box !== undefined) patch.captionBg = box ? 'rgba(0,0,0,0.62)' : 'none';
@@ -1151,7 +1473,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         }
         return {id: c.id, changed: r.changed.map((x) => `${x.from} -> ${x.to} at ${sec(x.at)}s`), notFound: r.missing, stretched: r.stretched, ...(list && {lines: lines.join('\n').slice(0, 6000)})};
       })),
-      tool('compose_music', `Compose an original music bed for the whole video (or a part), place it on a Music track and duck it under the voice automatically. Moods: ${MOOD_NAMES.join(', ')}. drops = seconds where the track hits full energy (a riser and a drum stop lead into each, land them on a hook or reveal). energy low keeps it sparse under dense talking. Returns the beat grid: cut and pop graphics on beats.`, {
+      tool('compose_music', `Placeholder only: a code-synthesized bed for a rough cut, never the final music (search_free_music / Epidemic give real tracks). Compose an original music bed for the whole video (or a part), place it on a Music track and duck it under the voice automatically. Moods: ${MOOD_NAMES.join(', ')}. drops = seconds where the track hits full energy (a riser and a drum stop lead into each, land them on a hook or reveal). energy low keeps it sparse under dense talking. Returns the beat grid: cut and pop graphics on beats.`, {
         mood: z.enum(MOOD_NAMES).optional(), seconds: z.number().min(3).max(600).optional().describe('Default: the whole timeline'), bpm: z.number().min(60).max(180).optional(),
         drops: z.array(z.number().min(0)).max(6).optional(), energy: z.enum(['low', 'medium', 'high']).optional(), start: z.number().int().min(0).optional().describe('Timeline frame to place it at (default 0)'),
         volume: z.number().min(0).max(1).optional().describe('Music level in the gaps, default 0.6'), duck: z.number().min(0).max(1).optional().describe('Level under speech as a fraction of volume, default 0.3'),
@@ -1172,18 +1494,37 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         edit(`music ${mood}`, (p) => {
           // one music bed per lane: replace whatever music sits in its way
           const n = {...p, clips: p.clips.filter((c) => !(c.track === track && c.start < start + len && start < c.start + c.duration))};
-          const r = T.addClip(n, {type: 'audio', src: m.src, name: `Music · ${mood}`, role: 'music', track, start, duration: len, sourceDuration: Math.round(m.duration * fps()), trimBefore: 0, volume, duck});
+          const r = T.addClip(n, {type: 'audio', src: m.src, name: `Music · ${mood} (placeholder)`, role: 'music', track, start, duration: len, sourceDuration: Math.round(m.duration * fps()), trimBefore: 0, volume, duck});
           id = r.clip.id;
           return r.project;
         });
         const toFrame = (s) => start + Math.round(s * fps());
         return {id, src: m.src, bpm: meta?.bpm, seconds: +secs.toFixed(2), beatFrames: meta?.beats.map(toFrame).slice(0, 200), barFrames: meta?.bars.map(toFrame), dropFrames: meta?.drops.map(toFrame), ducked: 'under every spoken word, recomputed whenever the cut changes'};
       })),
-      tool('add_sfx', `Lay a recorded sound effect so its hit lands exactly on a timeline frame. Kinds: ${FX.KIND_NAMES.map((k) => `${k} (${FX.KINDS[k].use})`).join('; ')}. Each use of a kind picks a different recording. Or pass search (e.g. "paper rip", "crowd cheer", "cash register") to find a public-domain (CC0) effect online. Taste: sound only real moments (the hook, a reveal, a punch-in, a key word), never every cut; one effect at a time; sit them under the voice (volume 0.3-0.5, impacts up to 0.7); silence before a big hit makes it land.`, {
-        kind: z.enum([...new Set([...FX.KIND_NAMES, ...SFX_NAMES])]).optional(), search: z.string().min(2).max(60).optional(), frame: z.number().int().min(0), volume: z.number().min(0).max(1.5).optional(),
-      }, guard(async ({kind, search, frame, volume = 0.45}) => {
-        if (!kind && !search) throw new Error('Give a kind or a search');
-        if (!search) return {id: await placeSfx(kind, frame, volume), kind};
+      tool('add_sfx', `Lay a recorded sound effect so its hit lands exactly on a timeline frame. Kinds: ${FX.KIND_NAMES.map((k) => `${k} (${FX.KINDS[k].use})`).join('; ')}. Each use of a kind picks a different recording. Or pass search (e.g. "paper rip", "crowd cheer", "cash register") to find a public-domain (CC0) effect online. Or pass src: an effect already in the media bin (e.g. one imported from Epidemic Sound); it is trimmed, levelled and placed so its hit lands on frame. Taste: sound only real moments (the hook, a reveal, a punch-in, a key word), never every cut; one effect at a time; sit them under the voice (volume 0.3-0.5, impacts up to 0.7); silence before a big hit makes it land.`, {
+        kind: z.enum([...new Set([...FX.KIND_NAMES, ...SFX_NAMES, ...Object.keys(KIND_QUERY)])]).optional(), search: z.string().min(2).max(60).optional(), src: z.string().optional().describe('A sound effect already in the media bin (media/…)'), frame: z.number().int().min(0), volume: z.number().min(0).max(1.5).optional(),
+        bank: z.string().max(60).optional().describe('An Earshot bank id from earshot_sfx_list, e.g. "pro_whoosh_big/long" (only while Earshot is installed)'),
+        dur: z.number().min(0.05).max(12).optional().describe('Earshot only: exact length in seconds'), apex: z.number().min(0.01).max(10).optional().describe('Earshot whooshes: seconds from the start to the loudest moment'),
+      }, guard(async ({kind, search, src, frame, volume = 0.45, bank, dur, apex}) => {
+        if (bank) {
+          if (!this.earshot?.available) throw new Error('Earshot is not installed; use kind or search');
+          return {id: await placeSfx(kind ?? bank.split('/')[0], frame, volume, {bank, dur, apex}), bank, hitAt: frame};
+        }
+        if (src) {
+          const m = this.project.media.find((x) => x.src === src && x.type === 'audio');
+          if (!m) throw new Error(`${src} is not an audio file in the media bin`);
+          const base = path.basename(src).replace(/\.[^.]+$/, '');
+          const out = path.join(this.dir, '.cache', 'sfx-prep', `${base}.mp3`);
+          fs.mkdirSync(path.dirname(out), {recursive: true});
+          const info = await FX.prepareEffect(path.join(this.dir, 'public', src), out, kind ?? 'hit');
+          if (!info) throw new Error(`${src} is silent, too long (over 8 s) or a constant noise, not an effect`);
+          const g = await this.gateSound(path.join(this.dir, 'public', src), {kind, source: 'import'});
+          if (!g.ok) throw new Error(`${src} failed the sound gate: ${g.why.join('; ')}. Pick another effect.`);
+          return {id: await placeSfx(base.slice(0, 30), frame, volume, {file: out, peak: info.peak, name: `sfx-${base}.mp3`}), hitAt: frame};
+        }
+        if (!kind && !search) throw new Error('Give a kind, a search or a src');
+        if (!search) return {id: await placeSfx(kind, frame, volume, {dur, apex}), kind};
+        const rejected = [];
         // an effect from the web: CC0 only, trimmed and level-matched like the pack, credited in notes/credits.md
         const found = await FX.searchEffects(search, {max: 8});
         for (const r of found) {
@@ -1195,11 +1536,16 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
             if (!fs.existsSync(out)) {
               await FX.download(r.url, raw);
               const info = await FX.prepareEffect(raw, out, 'search');
+              const g = info ? await this.gateSound(raw, {kind, query: kind ? undefined : search, source: 'openverse'}) : null;
               fs.rmSync(raw, {force: true});
               if (!info) continue;
-              fs.writeFileSync(`${out}.json`, JSON.stringify(info));
+              fs.writeFileSync(`${out}.json`, JSON.stringify({...info, gate: g}));
             }
             const info = JSON.parse(fs.readFileSync(`${out}.json`, 'utf8'));
+            if (info.gate && !info.gate.ok) {
+              rejected.push(`${r.title}: ${info.gate.why.join(', ')}`);
+              continue;
+            }
             const name = `sfx-${search.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 30)}-${r.id.slice(0, 6)}.mp3`;
             const id = await placeSfx(search.slice(0, 30), frame, volume, {file: out, peak: info.peak, name});
             M.addCredit(this.dir, {title: r.title, creator: r.creator, license: 'cc0', page: r.page, attribution: 'Public domain (CC0).', credit: false}, `sound effect "${search}" (${name})`);
@@ -1208,7 +1554,67 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
             fs.rmSync(raw, {force: true});
           }
         }
-        throw new Error(`No usable CC0 effect for "${search}"; try other words or a kind`);
+        throw new Error(`No usable CC0 effect for "${search}"${rejected.length ? ` (rejected by the sound gate: ${rejected.slice(0, 4).join(' | ')})` : ''}; try other words${this.earshot?.available ? ', an Earshot bank id' : ''} or a kind`);
+      })),
+      tool('sound_pass', 'The Sound Pass, once the picture is locked: reads every transition, impact/streak/glow treatment, 3D text, text pop, graphic entrance and story beat (story.json), keeps only the moments that earn a sound (a density cap and a minimum gap: fewer, better), and lays an effect on each with its hit on the frame and its level from how big the moment is. The biggest moment gets a sub layer. Effects already on the timeline stay and nothing lands on top of them. dry_run lists the spots without placing them. The export is mastered to -14 LUFS / -1 dBTP on its own.', {
+        dry_run: z.boolean().optional(), max_per_10s: z.number().min(0.5).max(6).optional().describe('Default 2.5: hype edits 3-4, calm pieces 1-1.5'),
+        gap_seconds: z.number().min(0.2).max(3).optional(),
+      }, guard(async ({dry_run, max_per_10s = 2.5, gap_seconds = 0.6}) => {
+        const p = this.project;
+        const existing = p.clips.filter((c) => c.role === 'sfx').map((c) => c.start);
+        const cands = SP.spotCandidates(p, {story: SP.readStory(this.dir)});
+        const spots = SP.chooseSpots(cands, {fps: p.fps, duration: T.projectDuration(p), maxPer10s: max_per_10s, gapSeconds: gap_seconds, existing});
+        const at = (f) => `${(f / p.fps).toFixed(2)}s`;
+        if (dry_run) return {candidates: cands.length, spots: spots.map((s) => ({at: at(s.frame), frame: s.frame, kind: s.kind, volume: SP.volumeFor(s), why: s.why}))};
+        this.update(agent, {type: 'text', text: `Sound pass: ${spots.length} of ${cands.length} moments get a sound…`});
+        const placed = [];
+        const failed = [];
+        for (const s of spots) {
+          try {
+            placed.push({at: at(s.frame), kind: s.kind, why: s.why, id: await placeSfx(s.kind, s.frame, SP.volumeFor(s))});
+          } catch (err) {
+            failed.push({at: at(s.frame), kind: s.kind, error: err.message});
+          }
+        }
+        const cues = SP.writeCues(this.dir, p, spots);
+        return {placed, failed, skipped: cands.length - spots.length, kept: existing.length, cues, next: 'After export, earshot_timeline with video and cues checks the hits land on the picture.'};
+      })),
+      tool('clean_footage', 'Clean up phone or messaging-app footage: stabilize shaky handheld video (two-pass), remove compression noise, upscale low-resolution clips (e.g. 848×480 WhatsApp video) to full frame and sharpen. Writes a cleaned copy and swaps it into the clips; the original stays in the bin. Use it before building a premium cut on soft or shaky footage. It cannot fix framing, clutter or motion blur: cut those shots instead. About 1-2 s of work per second of footage.', {
+        src: z.string().optional().describe('A video in the media bin: every clip that uses it switches to the cleaned copy'),
+        clipIds: z.array(z.string()).max(40).optional().describe('Or only these clips (each source is cleaned once)'),
+        stabilize: z.enum(E.STABILIZE).optional().describe('smooth (default): steadies handheld shake, keeps intended moves. locked: holds the frame still like a tripod. off'),
+        denoise: z.enum(E.DENOISE).optional().describe('light (default), strong (heavy compression blocks), off'),
+        sharpen: z.number().min(0).max(1).optional().describe('Default 0.5; 0.3 for faces, 0.7 for products and type'),
+      }, guard(async ({src, clipIds, stabilize = 'smooth', denoise = 'light', sharpen = 0.5}) => {
+        if (!src && !clipIds?.length) throw new Error('Give a src or clipIds');
+        const clips = clipIds?.length ? clipIds.map((id) => this.project.clips.find((c) => c.id === id) ?? (() => {
+          throw new Error(`No clip ${id}`);
+        })()) : this.project.clips.filter((c) => c.src === src);
+        const vids = clips.filter((c) => c.type === 'video');
+        const sources = [...new Set(src ? [src] : vids.map((c) => c.src))];
+        const done = [];
+        for (const from of sources) {
+          const m = this.project.media.find((x) => x.src === from && x.type === 'video');
+          if (!m) throw new Error(`${from} is not a video in the media bin`);
+          const base = path.basename(from).replace(/\.[^.]+$/, '');
+          const tag = `${stabilize[0]}${denoise[0]}${Math.round(sharpen * 10)}`;
+          const want = `${base}-clean-${tag}.mp4`;
+          let next = this.project.media.find((x) => path.basename(x.src) === want)?.src;
+          let steps = ['already cleaned with these settings'];
+          if (!next) {
+            this.update(agent, {type: 'text', text: `Cleaning ${path.basename(from)}…`});
+            const out = path.join(this.dir, '.cache', 'enhance', want);
+            ({steps} = await E.enhanceVideo(path.join(this.dir, 'public', from), out, {stabilize, denoise, sharpen}));
+            const {media} = await this.importMedia([out], {actor: agent});
+            next = media[0];
+          }
+          const ids = (src ? this.project.clips.filter((c) => c.src === from) : vids.filter((c) => c.src === from)).map((c) => c.id);
+          for (const id of ids) edit(`clean footage ${id}`, (p) => T.updateClip(p, id, {src: next}));
+          // a subject cut-out was matted from the old frames: after stabilizing it no longer lines up
+          const stale = stabilize === 'off' ? [] : this.project.clips.filter((c) => c.matteOf && ids.includes(c.matteOf)).map((c) => c.id);
+          done.push({from, to: next, clips: ids, steps, ...(stale.length && {remakeCutouts: stale})});
+        }
+        return done;
       })),
       tool('duck_music', 'Set how far music dips under speech (amount = level under speech as a fraction, 0.15-0.3 typical) and recompute the ducking for every music clip.', {amount: z.number().min(0).max(1)}, guard(async ({amount}) => {
         const music = this.project.clips.filter((c) => c.role === 'music' || c.duck !== undefined);
@@ -1258,7 +1664,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       fadeOut: z.number().int().min(0).optional(),
       transition: z.enum(['fade', 'slide', 'zoom', 'wipe']).optional().describe('How fadeIn/fadeOut frames animate (visual clips)'),
       speed: z.number().min(0.25).max(4).optional().describe('Playback rate for video/audio; set duration to keep the same source span'),
-      transitionIn: z.object({type: z.enum(T.TRANSITIONS), frames: z.number().int().min(2).max(60)}).nullable().optional().describe('Real transition from the clip right before this one on the same track, centred on the cut (both clips stay on screen through it). whip/whip-up = fast pan with motion blur, slide/slide-up = smooth in-frame slide (both shots travel together), panel = next shot slides in as an inset card then opens to full frame, zoom = zoom-through, flash = white flash, glitch, blur, push, crossfade, light-leak, dip = through black. 6-12 frames for reels.'),
+      transitionIn: z.object({type: z.enum(T.TRANSITIONS), frames: z.number().int().min(2).max(60)}).nullable().optional().describe('Real transition from the clip right before this one on the same track, centred on the cut (both clips stay on screen through it). whip/whip-up = fast pan with motion blur, slide/slide-up = smooth in-frame slide (both shots travel together), panel = next shot slides in as an inset card then opens to full frame, zoom = punch in and settle on the next shot, zoom-through = one continuous push forward through the cut, glide/glide-up = both shots drift the same way and dissolve on the move (the smoothest; default to it or melt for calm cuts), melt = dissolve through soft focus, flash = white flash, glitch, blur, push, crossfade, light-leak, dip = through black. shader:<name> = a GPU shader transition (shader:domain-warp organic warp with a glowing edge, shader:ridged-burn burn with sparks, shader:whip-pan, shader:sdf-iris iris wipe, shader:ripple-waves, shader:gravitational-lens, shader:cinematic-zoom radial zoom blur, shader:chromatic-split RGB split, shader:glitch, shader:swirl-vortex, shader:thermal-distortion heat shimmer, shader:flash-through-white, shader:cross-warp-morph, shader:light-leak) for a signature moment, 15-30 frames, at most 2-3 per video. 6-12 frames for reels.'),
       motion: z.enum(T.MOTIONS).optional().describe('Camera move over the clip: push-in/pull-out (slow zoom), drift-left/right, handheld (organic shake), punch (static punch-in, e.g. alternate on jump cuts)'),
       motionAmount: z.number().min(0).max(0.5).optional().describe('Strength of the motion, default 0.08 (punch 0.12)'),
       textFx: z.enum(T.TEXT_FX).nullable().optional().describe('text clips: extruded 3D sparkle type (chrome, gold, candy, ice, accent). Only for a hook word, title or payoff, 1-3 words, fontSize 120-220; use a heavy display font (Bowlby One, Luckiest Guy, Bagel Fat One, Titan One, Anton)'),
@@ -1282,6 +1688,57 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         edit(`update ${id} (${Object.keys(patch).join(', ')})`, (p) => T.updateClip(p, id, patch));
         gesture(patch.start !== undefined || patch.track !== undefined ? 'move' : 'update', id, before);
         return 'ok';
+      })),
+      tool('animate_clip', `Keyframes on any visual clip (footage, image, text, motion graphic, captions): move, zoom, rotate, fade and blur it over time, each key with its own easing. Use it for what the fixed camera moves cannot do: a whip-zoom into a word, a punch-in that lands on a syllable and eases back, a dutch tilt that settles, a shot that slides off as the next arrives, a blur-in. Values sit on top of the clip's own placement: x and y are px offsets, scale and opacity multiply (1 = unchanged), rotate is degrees, blur is px. A property is held before its first key and after its last, so a key only needs the properties that change there. ease is how the clip ARRIVES at that key: out (fast then settle, the default feel for hits), in, inOut, expo (very fast settle), back (overshoot), linear, hold (jump). origin is the point zoom and rotation turn around, as [x, y] 0-1 of the frame (a face at the upper middle is about [0.5, 0.35]). Replaces the clip's earlier keys; keys: [] removes them. A cut-out subject layer follows its clip.`, {
+        id: z.string(),
+        keys: z.array(z.object({
+          at: z.number().int().min(0).describe('Frame from the clip start'),
+          x: z.number().optional(), y: z.number().optional(), scale: z.number().min(0.05).max(20).optional(), rotate: z.number().optional(), opacity: z.number().min(0).max(1).optional(), blur: z.number().min(0).max(200).optional(),
+          ease: z.enum(MK.KEY_EASES).optional(),
+        })).max(40),
+        origin: z.array(z.number().min(0).max(1)).length(2).nullable().optional(),
+      }, guard(async ({id, keys, origin}) => {
+        focus(id);
+        const sorted = [...keys].sort((a, b) => a.at - b.at);
+        edit(`animate ${id} (${sorted.length} keys)`, (p) => T.updateClip(p, id, {keys: sorted, ...(origin !== undefined && {origin: origin ?? []})}));
+        gesture('update', id, place(id));
+        return 'ok';
+      })),
+      tool('gaze_camera', `Make the camera follow where the person on screen looks: when they glance or turn their head, the frame drifts that way (with a slight push and tilt), which takes the viewer's eye there and makes room for a graphic on that side. Look at the shot first (inspect_media or watch_timeline) and give the direction THEY look on screen: ${Object.keys(MK.LOOKS).join(', ')} ("camera" = they look into the lens: a slow push in on the face), or look: [x, y] from -1 to 1. at = frame from the clip start when the eyes go (default 0), frames = how long the move takes (default up to 36), amount 0.03-0.15 (default 0.07; small reads as a camera operator, large as a whip), back = frames to return over at the end of the clip (0 = stay). It writes keyframes (it replaces the clip's keyframes), so animate_clip can refine it. Use it on the main speaker footage, a few times per video, where the look means something: a glance at a graphic, a look away to think, a turn to the product.`, {
+        id: z.string(), direction: z.enum(Object.keys(MK.LOOKS)).optional(), look: z.array(z.number().min(-1).max(1)).length(2).optional(),
+        at: z.number().int().min(0).optional(), frames: z.number().int().min(2).optional(), amount: z.number().min(0.01).max(0.2).optional(), back: z.number().int().min(0).optional(),
+      }, guard(async ({id, direction, look, ...o}) => {
+        const c = this.project.clips.find((x) => x.id === id);
+        if (!c) throw new Error(`No clip ${id}`);
+        if (!['video', 'image'].includes(c.type)) throw new Error('gaze_camera works on footage and pictures');
+        if (!direction && !look) throw new Error('Give a direction or look');
+        focus(id);
+        const keys = MK.gazeKeys({look: look ?? MK.LOOKS[direction], duration: c.duration, width: this.project.width, height: this.project.height, ...o});
+        edit(`camera follows the look on ${id}`, (p) => T.updateClip(p, id, {keys, origin: c.origin ?? [0.5, 0.35]}));
+        gesture('update', id, place(id));
+        return {keys};
+      })),
+      tool('speed_ramp', `Change a video clip's speed over time: slow into a hit, then snap back up to speed. The clip keeps its place and length on the timeline. preset: ${Object.keys(MK.RAMP_PRESETS).join(', ')} (slow-in = slow then fast, hero = fast-slow-fast around the middle, bullet = a near-freeze in the middle, flash-in/out = a burst at one end); or points: [[frame from the clip start, rate], ...] with rate 0.1-8 and straight lines between points. keepSource (default true) scales the rates so the clip still plays exactly the same stretch of source: the cut and the clips around it do not change. With keepSource false the rates are used as given and the clip plays more or less of its source. Sound does not follow a ramp cleanly: use it on shots whose own sound is muted or not speech (b-roll, a reaction, a gesture between lines), never across a spoken line. preset: "none" removes the ramp.`, {
+        id: z.string(), preset: z.enum([...Object.keys(MK.RAMP_PRESETS), 'none']).optional(),
+        points: z.array(z.array(z.number()).length(2)).min(2).max(24).optional(), keepSource: z.boolean().optional(),
+      }, guard(async ({id, preset, points, keepSource = true}) => {
+        const c = this.project.clips.find((x) => x.id === id);
+        if (!c) throw new Error(`No clip ${id}`);
+        if (c.type !== 'video') throw new Error('Only video clips can be speed-ramped');
+        focus(id);
+        if (preset === 'none') {
+          if (c.ramp) edit(`remove speed ramp on ${id}`, (p) => T.updateClip(p, id, {speed: c.speed ?? 1}));
+          return 'ok';
+        }
+        if (!preset && !points) throw new Error('Give a preset or points');
+        if (this.project.clips.some((x) => x.matteOf === id)) throw new Error('This clip has a cut-out subject layer, which cannot follow a speed ramp. Delete the cut-out first.');
+        let ramp = points ? points.map(([f, r]) => [Math.round(f), r]).sort((a, b) => a[0] - b[0]) : MK.presetRamp(preset, c.duration);
+        if (ramp[0][0] !== 0) ramp = [[0, ramp[0][1]], ...ramp];
+        if (keepSource) ramp = MK.normaliseRamp(ramp, c.duration, c.ramp ? MK.rampAverage(c.ramp, c.duration) : c.speed ?? 1);
+        edit(`speed ramp on ${id}`, (p) => T.updateClip(p, id, {ramp}));
+        gesture('update', id, place(id));
+        const live = this.project.clips.find((x) => x.id === id);
+        return {ramp: live.ramp, averageSpeed: live.speed};
       })),
       tool('trim_clip', 'Move a clip edge to a timeline frame. start = new left edge, end = new right edge.', {id: z.string(), start: z.number().int().optional(), end: z.number().int().optional()}, guard(async ({id, ...edges}) => {
         focus(id);
@@ -1397,7 +1854,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       })),
       tool('create_motion_graphic', 'Have a motion designer build a new animated scene clip. Returns immediately with the clip id; the scene appears when built.', {
         name: z.string().regex(/^[A-Z][A-Za-z0-9]*$/).describe('Unique PascalCase scene name'),
-        brief: z.string().describe('Self-contained description: content, layout, motion, timing, colours. Say "transparent background" for overlays. Name any media path it uses.'),
+        brief: z.string().describe('Self-contained description: content, layout, motion, timing, colours. Say "transparent background" for overlays. Name any media path it uses. To work with the picture itself say which footage layers it uses: "under" (the shot under the scene), "subject" (the person cut out, for type and shapes behind and around them), or "out" and "in" for a custom transition placed across a cut.'),
         start: z.number().int().min(0),
         duration: z.number().int().min(1),
         track: z.string().optional(),
@@ -1460,6 +1917,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       }, guard(async ({from, to, max}) => {
         this.update(agent, {type: 'text', text: 'Rendering the cut to watch it…'});
         P.syncScenes(this.dir);
+        await this.sceneFootage({say: (text) => this.update(agent, {type: 'text', text})}).catch(() => {});
         const fps = this.project.fps;
         return watchTimeline(this.dir, this.project, {from: from !== undefined ? Math.round(from * fps) : 0, to: to !== undefined ? Math.round(to * fps) : undefined, max});
       })),
@@ -1576,17 +2034,35 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         const out = await this.cutout(srcs, {subject, prefix, actor: agent, say: (text) => this.update(agent, {type: 'text', text})});
         return {cutouts: out.map(({original, src, width, height, coverage, box}) => ({original, cutout: width ? src : null, width, height, subjectBox: box, coverage, note: !width ? 'failed' : coverage < 0.01 ? 'almost nothing kept: no clear subject' : undefined}))};
       })),
-      tool('text_behind_subject', 'The "text behind the person" effect on a video clip: cuts the main subject out of every frame (AI matting, about 0.3 s per frame, only the part of the clip that is used; keep it to short clips, under ~10 s), then stacks original footage -> text -> cut-out subject, so big words sit behind the head and shoulders. Best for hooks: 1-3 huge words in a heavy condensed font (Anton, Bebas Neue, League Gothic), top band, partly covered by the head, 1-3 s. Without text it only adds the cut-out on top (then place your own text or a motion graphic on the "Behind" track between them). The cut-out follows the clip if it is moved; trimming the clip removes it (run again).', {
-        clipId: z.string(), text: z.string().max(40).optional(),
-        start: z.number().int().min(0).optional().describe('Text start frame (default: the clip start)'), duration: z.number().int().min(1).optional(),
-        font: z.string().optional(), fontSize: z.number().optional().describe('Default about a quarter of the frame width'), color: z.string().optional(), align: z.enum(['top', 'center', 'bottom']).optional(),
-        y: z.number().optional().describe('Text offset in px (positive = down)'), subject: z.enum(['person', 'object', 'best']).optional().describe('person (default, fast), object (products, animals), best (finest hair edges, about 30x slower: only for 1-3 s clips)'),
-      }, guard(async ({clipId, text, start, duration, font, fontSize, color, align, y, subject = 'person'}) => {
-        const c = this.project.clips.find((x) => x.id === clipId);
-        if (c && c.duration / this.project.fps > (subject === 'best' ? 4 : 30)) throw new Error('That clip is long; split out the few seconds you want the effect on first (about 1 s of processing per frame)');
-        return this.subjectMatte(clipId, {subject, actor: agent, say: (t) => this.update(agent, {type: 'text', text: t}), text: text ? {text, start, duration, font, fontSize, color, align, y} : undefined});
-      })),
+      this.behindTool(agent),
     ];
+  }
+
+  // "Text behind the person", for every agent that places type: the Editor and the Visual Director.
+  behindTool(agent) {
+    return tool('text_behind_subject', 'The "text behind the person" effect on a video clip: cuts the main subject out of every frame (AI matting, about 0.3 s per frame, only the part of the clip that is used; keep it to short clips, under ~10 s), then stacks original footage -> text -> cut-out subject, so big words sit behind the head and shoulders. Flat type in any font and weight. Best for hooks: 1-3 huge words, partly covered by the head, 1-3 s. Without text it only adds the cut-out on top (then place your own text or a motion graphic on the "Behind" track between them). The cut-out follows the clip if it is moved; trimming the clip removes it (run again).', {
+      clipId: z.string(), text: z.string().max(40).optional(),
+      start: z.number().int().min(0).optional().describe('Text start frame (default: the clip start)'), duration: z.number().int().min(1).optional(),
+      font: z.string().optional().describe('Font from the font guide, default Anton'), fontWeight: z.number().int().min(100).max(900).optional().describe('Default 900'),
+      fontSize: z.number().optional().describe('Default about a quarter of the frame width'), color: z.string().optional(), align: z.enum(['top', 'center', 'bottom']).optional(),
+      x: z.number().optional().describe('Text offset in px from the horizontal centre (positive = right)'),
+      y: z.number().optional().describe('Text offset in px (positive = down)'),
+      fadeIn: z.number().int().min(0).max(60).optional(), fadeOut: z.number().int().min(0).max(60).optional(),
+      transition: z.enum(['fade', 'slide', 'zoom', 'wipe']).optional().describe('How the fadeIn/fadeOut frames animate; zoom over 3-5 frames is a pop'),
+      subject: z.enum(['person', 'object', 'best']).optional().describe('person (default, fast), object (products, animals), best (finest hair edges, about 30x slower: only for 1-3 s clips)'),
+    }, guard(async ({clipId, text, subject = 'person', ...look}) => {
+      const c = this.project.clips.find((x) => x.id === clipId);
+      if (c && c.duration / this.project.fps > (subject === 'best' ? 4 : 30)) throw new Error('That clip is long; split out the few seconds you want the effect on first (about 1 s of processing per frame)');
+      if (look.font) this.knownFont(look.font);
+      return this.subjectMatte(clipId, {subject, actor: agent, say: (t) => this.update(agent, {type: 'text', text: t}), text: text ? {text, ...look} : undefined});
+    }));
+  }
+
+  // a font the renderer can load: the font guide's or one of the user's own
+  knownFont(name) {
+    const ok = allFonts(P.listUserFonts().map((f) => f.name));
+    if (!ok.includes(name)) throw new Error(`Unknown font "${name}". Pick one of: ${ok.join(', ')}`);
+    return name;
   }
 
   // Editor (Opus) edits the timeline through tools, sees the media and its own cut, and can spawn builders for new motion graphics.
@@ -1600,7 +2076,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   async editRun({instruction, selection = [], directions = [], persona, assets: srcs = [], parent}) {
     const assets = this.resolveAssets(srcs);
     const agent = this.spawn('editor', persona?.name ?? 'Editor', {parent, purpose: instruction.slice(0, 4000)});
-    if (persona?.model) agent.model = persona.model;
+    if (persona?.model) agent.model = runnableModel(persona.model);
     this.retryable(agent, () => this.edit({instruction, selection: selection.filter((id) => this.project.clips.some((c) => c.id === id)), directions, persona, assets: srcs}), {kind: 'edit', args: {instruction, selection, directions, persona, assets: srcs}});
     const pending = [];
     // a saved @agent the user limited to some abilities gets only those tool groups (like a specialist)
@@ -1666,7 +2142,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   // ---- the music team: search, download and lay in free, openly licensed tracks ----
   musicTools(agent, {commercial = true} = {}) {
     const fps = () => this.project.fps;
-    return [
+    const tools = [
       tool('search_free_music', 'Search free, openly licensed music (Jamendo, Freesound, ccMixter, Wikimedia via Openverse). Only returns tracks whose license allows use in a video. Use short library-style keywords, two words work best ("cinematic epic", "lofi chill"), never artist or song names.', {
         query: z.string().min(2), min_seconds: z.number().min(0).optional(), max_seconds: z.number().min(1).optional(), instrumental: z.boolean().optional().describe('true = skip tracks tagged with vocals'),
       }, guard(async ({query, min_seconds = 0, max_seconds, instrumental}) => {
@@ -1709,6 +2185,43 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         return {id, track, startsAt: at, frames: len, bpm: SM.tempoOf(beats), beatFrames: beats.map((b) => at + Math.round(b * fps())).slice(0, 200), dropFrames: drops.map((d) => at + Math.round(d * fps())), ducked: 'under every spoken word'};
       })),
     ];
+    const place = tools.find((t) => t.name === 'place_music');
+    const videoOf = (payoff) => ({seconds: T.projectDuration(this.project) / fps(), payoff: payoff ?? this.payoffSecond()});
+    tools.push(
+      tool('shortlist_music', 'Rank the music already in the media bin (downloaded or imported tracks) for this video: long enough, a drop that can land on the payoff, tempo on the brief, ends on a downbeat, and (with Earshot) how much it sounds like the mood. Returns the top 3 with reasons; ask the user to choose when the top two are close.', {
+        srcs: z.array(z.string()).max(20).optional().describe('Default: every audio file in the bin that is not an effect'),
+        bpm_min: z.number().min(40).max(220).optional(), bpm_max: z.number().min(40).max(220).optional(),
+        mood: z.string().max(120).optional().describe('The feel in words, e.g. "dark driving trap with heavy 808s" (heard with Earshot when installed)'),
+        payoff_second: z.number().min(0).optional().describe('Default: the payoff beat of story.json'),
+      }, guard(async ({srcs, bpm_min, bpm_max, mood, payoff_second}) => {
+        const list = srcs ?? this.project.media.filter((m) => m.type === 'audio' && !/^media\/(sfx|es-)/.test(m.src) && m.duration >= 8).map((m) => m.src);
+        const video = videoOf(payoff_second);
+        const rows = [];
+        for (const src of list) {
+          const t = this.trackFacts(src);
+          if (!t) continue;
+          let matchZ;
+          if (mood && this.earshot?.available) matchZ = (await this.earshot.call('match', {path: path.join(this.dir, 'public', src), query: mood}).catch(() => null))?.z;
+          rows.push({src, ...MF.scoreTrack(t, video, {bpmMin: bpm_min, bpmMax: bpm_max, matchZ})});
+        }
+        rows.sort((a, b) => b.score - a.score);
+        return {video: {seconds: +video.seconds.toFixed(2), payoff: video.payoff}, top: rows.slice(0, 3).map(({src, score, why, plan}) => ({src, score, why, fit: plan})), considered: rows.length};
+      })),
+      tool('fit_music', 'Lay a track so its drop lands on the payoff (story.json, or payoff_second) and the music lets go on a bar line at the last frame: works out the skip into the track, a late entry if the drop comes early, and the fade-out from the last downbeat. Replaces music already there. Use it instead of place_music whenever the video has a payoff moment.', {
+        src: z.string(), payoff_second: z.number().min(0).optional(),
+        volume: z.number().min(0).max(1).optional(), duck: z.number().min(0).max(1).optional(),
+      }, guard(async ({src, payoff_second, volume, duck}) => {
+        const t = this.trackFacts(src);
+        if (!t) throw new Error(`No waveform for ${src} yet: it must be an audio file in the bin`);
+        const plan = MF.fitPlan(t, videoOf(payoff_second));
+        const r = await place.handler({src, start_second: plan.start_second, at_second: plan.at_second, seconds: plan.seconds, fade_out: plan.fade_out, fade_in: plan.at_second > 0 ? 0.15 : 0.4, ...(volume !== undefined && {volume}), ...(duck !== undefined && {duck})});
+        if (r.isError) throw new Error(r.content?.[0]?.text?.replace(/^Error: /, '') ?? 'place_music failed');
+        const placed = JSON.parse(r.content?.[0]?.text ?? '{}');
+        const snap = plan.endSnap != null ? ` The video ends ${Math.abs(plan.endSnap * 1000).toFixed(0)}ms ${plan.endSnap > 0 ? 'before' : 'after'} a downbeat: ${plan.endSnap > 0 ? 'extending' : 'trimming'} the last clip by ${Math.round(Math.abs(plan.endSnap) * fps())} frames ends the music on the beat.` : '';
+        return {...placed, plan, summary: `${plan.drop != null ? `Drop lands at ${plan.dropOnTimeline}s.` : 'No drop aligned.'} ${plan.endsOnBeat ? 'Ends on a downbeat.' : `Fades out over ${plan.fade_out}s from the last bar line.`}${snap}`, notes: plan.notes};
+      })),
+    );
+    return tools;
   }
 
   // The music team as one step: the Music Researcher writes a brief, the Soundtrack Finder gets the track and lays it in.
@@ -1727,7 +2240,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     this.log({agent: 'Music Researcher', role: 'music', kind: 'note', detail: `Brief: ${brief.summary} (${brief.genres.join(', ')}, ${brief.bpm.min}-${brief.bpm.max} BPM)`});
     // 2. find and place
     const finder = this.spawn('soundtrack', 'Soundtrack Finder', {parent, purpose: brief.summary});
-    const finishing = [...this.finishTools(finder), ...this.timelineTools(finder, {pending: []})].filter((t) => ['compose_music', 'duck_music', 'beat_sync', 'get_timeline', 'delete_clips'].includes(t.name));
+    const finishing = [...this.finishTools(finder), ...this.timelineTools(finder, {pending: []})].filter((t) => ['compose_music', 'duck_music', 'beat_sync', 'get_timeline', 'delete_clips', 'sound_pass', 'add_sfx'].includes(t.name));
     const tools = this.withUser(finder, [...this.musicTools(finder, {commercial}), ...finishing]);
     const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools});
     try {
@@ -1767,20 +2280,101 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       const r = await this.subjectMatte(c.id, {subject, actor: agent, say: (text) => this.update(agent, {type: 'text', text})});
       return clipAt(r.subjectClip);
     };
+    // a clip on the top-most video track that is free there, or on a new track on top
+    const onTop = (clip, label) => {
+      let id;
+      edit(label, (p) => {
+        for (const t of p.tracks.filter((x) => x.kind === 'video')) {
+          try {
+            const r = T.addClip(p, {...clip, track: t.id});
+            id = r.clip.id;
+            return r.project;
+          } catch {}
+        }
+        const nt = T.addTrack(p, 'video');
+        const r = T.addClip(nt.project, {...clip, track: nt.track.id});
+        id = r.clip.id;
+        return r.project;
+      });
+      this.update(agent, {type: 'focus', clipId: id});
+      return id;
+    };
     const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+    // light drawn on a clip is hidden by anything opaque on a track above it: name those clips so the agent can move it
+    const coveredBy = (c, at, frames) => {
+      // tracks are listed top layer first
+      const order = this.project.tracks.map((t) => t.id);
+      const above = this.project.clips.filter((x) => x.id !== c.id && ['video', 'image', 'scene'].includes(x.type) && !x.alpha && x.matteOf == null && order.indexOf(x.track) < order.indexOf(c.track) && x.start < at + frames && x.start + x.duration > at);
+      return above.length ? {warning: `Clips on higher tracks cover these frames and may hide it: ${above.map((x) => `${x.id} (${x.type}${x.scene ? ` ${x.scene}` : ''})`).join(', ')}. If one of them is opaque, put the treatment on it instead.`} : {};
+    };
     return [
-      tool('impact_frames', 'Anime impact frames on a hit: 2-4 frames of high-contrast mono (or inverting) picture with radial speed lines, a white flash on the first frame and a shake. Use only on real hits (a beat drop, a punch-in, a reveal), 2-5 times per 30 s. It is applied to the clip and to its subject cut-out if there is one.', {
-        clipId: z.string(), at: z.number().int().min(0).describe('Timeline frame where the hit lands'), frames: z.number().int().min(1).max(8).optional().describe('Default 3'),
-        style: z.enum(T.IMPACT_STYLES).optional().describe('mono (default), invert (alternates negative), tint (mono washed with a colour)'), color: hex.optional(),
+      tool('impact_frames', 'A hit on a real moment (a beat drop, a punch-in, a reveal), 2-5 times per 30 s, and each style only once per video. The high-contrast look, tint and speed lines go on the room behind the person: the person keeps their real colours (subject keep, the default). Styles: mono, invert and tint are anime impact frames (2-4 frames of high-contrast picture, radial speed lines, a shake, and a white flash on the first frame unless flash is false). punch is the clean, premium hit: only an eased scale 1.0 → 1+amount → 1.0 over 6-12 frames, no flash, no filter, no lines; use it for luxury, editorial and brand work. Applied to the clip and to its subject cut-out if there is one.', {
+        clipId: z.string(), at: z.number().int().min(0).describe('Timeline frame where the hit lands'), frames: z.number().int().min(1).max(20).optional().describe('Default 3 (8 for punch); at most 8 for mono, invert, tint'),
+        style: z.enum(T.IMPACT_STYLES).optional().describe('mono (default), invert (alternates negative), tint (mono washed with a colour), punch (clean scale hit only)'), color: hex.optional(),
         lines: z.boolean().optional().describe('Speed lines, default true'), shake: z.number().min(0).max(1).optional(),
-      }, guard(async ({clipId, at, frames = 3, style = 'mono', color, lines, shake}) => {
-        const c = clipAt(clipId);
-        const entry = {type: 'impact', at: inClip(c, at, frames), frames, style, ...(color && {color}), ...(lines === false && {lines: false}), ...(shake !== undefined && {shake})};
+        flash: z.boolean().optional().describe('White flash on the first frame (mono/invert/tint), default true'),
+        subject: z.enum(['keep', 'hit']).optional().describe('keep (default): the person keeps their real colours and only the room behind them takes the look (their cut-out is made if missing). hit: the whole picture, person included'),
+        amount: z.number().min(0.01).max(0.25).optional().describe('punch: how far it scales, default 0.06 (1.0 → 1.06 → 1.0)'),
+      }, guard(async ({clipId, at, frames, style = 'mono', color, lines, shake, flash, amount, subject = 'keep'}) => {
+        let c = clipAt(clipId);
+        const n = frames ?? (style === 'punch' ? 8 : 3);
+        if (style !== 'punch' && n > 8) throw new Error('mono, invert and tint last at most 8 frames');
+        const entry = style === 'punch'
+          ? {type: 'impact', at: inClip(c, at, n), frames: n, style, ...(amount && {amount})}
+          : {type: 'impact', at: inClip(c, at, n), frames: n, style, ...(color && {color}), ...(lines === false && {lines: false}), ...(shake !== undefined && {shake}), ...(flash === false && {flash: false}), ...(subject === 'hit' && {subject})};
+        frames = n;
+        // a look that recolours the picture stays behind the person: their cut-out sits on top with its real colours
+        let kept = null;
+        if (style !== 'punch' && subject === 'keep' && c.type === 'video' && !c.alpha && !c.ramp) {
+          try {
+            await cutOut(c, 'person');
+            c = clipAt(clipId);
+            kept = true;
+          } catch (e) {
+            kept = `the person could not be separated (${String(e.message).slice(0, 120)}), so the look covers them too`;
+          }
+        }
         addFx(c, entry);
-        // the footage and its cut-out flash together
+        // the footage and its cut-out move together
         const twin = c.matteOf ? this.project.clips.find((x) => x.id === c.matteOf) : this.project.clips.find((x) => x.matteOf === c.id);
         if (twin && at >= twin.start && at + frames <= twin.start + twin.duration) addFx(twin, {...entry, at: at - twin.start});
-        return {clip: clipId, frames: [at, at + frames], alsoOn: twin?.id ?? null};
+        return {clip: clipId, frames: [at, at + frames], alsoOn: twin?.id ?? null, ...(kept && {subject: kept === true ? 'kept natural' : kept}), ...coveredBy(c, at, frames)};
+      })),
+      tool('light_streak', 'An anamorphic light streak: a hot horizontal line with a wide soft flare that opens fast and decays, drawn on the clip you give: use the topmost clip visible at that moment (a motion graphic over footage hides light drawn on the footage). For a reveal, a logo hit or a hairline in the design. 6-14 frames is typical; 1-3 per video.', {
+        clipId: z.string(), at: z.number().int().min(0).describe('Timeline frame where it starts'), frames: z.number().int().min(4).max(30).optional().describe('Default 10'),
+        y: z.number().min(0).describe('Vertical position in frame pixels (e.g. 1600 on a 1920-high frame)'), x: z.number().min(0).optional().describe('Centre in frame pixels, default the middle'),
+        color: hex.optional().describe('Default the theme accent'), strength: z.number().min(0).max(1).optional().describe('Default 0.85'),
+      }, guard(async ({clipId, at, frames = 10, y, x, color, strength}) => {
+        const c = clipAt(clipId);
+        addFx(c, {type: 'streak', at: inClip(c, at, frames), frames, y, ...(x !== undefined && {x}), ...(color && {color}), ...(strength !== undefined && {strength})});
+        return {clip: clipId, frames: [at, at + frames], ...coveredBy(c, at, frames)};
+      })),
+      tool('glow_ring', 'A glow ring around a point, such as behind a logo or product: it blooms in on the hit, settles to a soft hold and fades. The centre stays clear, so the logo stays crisp. Put it on the topmost clip visible at that moment, usually the end-card scene. 20-45 frames is typical; once or twice per video.', {
+        clipId: z.string(), at: z.number().int().min(0), frames: z.number().int().min(8).max(90).optional().describe('Default 30'),
+        x: z.number().min(0).describe('Centre in frame pixels'), y: z.number().min(0).describe('Centre in frame pixels'),
+        radius: z.number().min(10).max(2000).describe('Ring radius in pixels: a little larger than the logo\'s half-width'),
+        color: hex.optional().describe('Default the theme accent'), strength: z.number().min(0).max(1).optional().describe('Default 0.8'),
+      }, guard(async ({clipId, at, frames = 30, x, y, radius, color, strength}) => {
+        const c = clipAt(clipId);
+        addFx(c, {type: 'glow', at: inClip(c, at, frames), frames, x, y, radius, ...(color && {color}), ...(strength !== undefined && {strength})});
+        return {clip: clipId, frames: [at, at + frames], ...coveredBy(c, at, frames)};
+      })),
+      tool('matte_background', `Replace the room behind the speaker with a clean matte studio surface: the speaker is cut out (made on first use) and stands on it with a soft shadow. Styles: seamless (a paper sweep with soft light from above, the default), flat (one flat colour), spot (a pool of light with dark edges), room (the real room kept, blurred and washed with the colour), grid (a dark canvas of softly glowing lines, boxes of light that drift slowly: give a near-black colour and a line colour; the tech / product look). Pick a matte colour that belongs to the palette and flatters the skin: warm off-whites, clay, sand, sage, slate, ink, deep green or oxblood; never a saturated neon and never a gradient. Use it for a section, not the whole video (a claim, a list, a definition), so the return to the real room reads as a change; type and objects then sit on the clean surface beside the speaker. at / frames (timeline frame and length) limit it to part of the clip; without them it covers the clip. color "none" removes it.`, {
+        clipId: z.string().describe('The video clip of the speaker'), color: z.string().describe('#rrggbb, or "none" to remove'), style: z.enum(T.BACKDROP_STYLES).optional(), line: hex.optional().describe('grid only: the colour of the glowing lines (default the theme accent)'),
+        shadow: z.number().min(0).max(1).optional().describe('The speaker\'s shadow on the surface, default 0.3; 0 for none'),
+        at: z.number().int().min(0).optional().describe('Timeline frame where it starts'), frames: z.number().int().min(6).optional(),
+      }, guard(async ({clipId, color, style, line, shadow, at, frames}) => {
+        let c = clipAt(clipId);
+        if (c.matteOf) c = clipAt(c.matteOf);
+        if (color === 'none') {
+          if (c.backdrop) edit(`remove matte backdrop on ${c.id}`, (p) => T.updateClip(p, c.id, {backdrop: null}));
+          return 'ok';
+        }
+        if (at != null && (at < c.start || at >= c.start + c.duration)) throw new Error(`at must be inside the clip (${c.start}-${c.start + c.duration})`);
+        await cutOut(c, 'person');
+        const local = at != null ? at - c.start : undefined;
+        edit(`matte backdrop on ${c.id}`, (p) => T.updateClip(p, c.id, {backdrop: {color, ...(style && {style}), ...(line && {line}), ...(shadow !== undefined && {shadow}), ...(local != null && {at: local}), ...(frames != null && {frames: Math.min(frames, c.duration - (local ?? 0))})}}));
+        return {clip: c.id, backdrop: clipAt(c.id).backdrop, subject: this.project.clips.find((x) => x.matteOf === c.id)?.id ?? null};
       })),
       tool('main_character_aura', 'Main-character aura: a glowing outline that follows the person, the background dimmed, optional light rays behind them. For the hero\'s strongest moments (a reveal, a power pose, the payoff), 1-3 times per video, 0.5-2 s each. Cuts the subject out of the clip first if it has no cut-out yet (slow on first use).', {
         clipId: z.string().describe('The video clip of the character (or its cut-out)'), at: z.number().int().min(0), frames: z.number().int().min(6).max(90),
@@ -1808,28 +2402,28 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         edit(`${type} into ${clipId}`, (p) => T.updateClip(p, clipId, {transitionIn: {type, frames}}));
         return {clip: clipId, transition: type, frames};
       })),
-      tool('title_3d', 'Extruded 3D sparkle text on the top layer: chrome, gold, candy, ice or the theme accent, with a glint and twinkling sparkles. For the hook word, a title or the payoff word only (1-3 words), at most 2-3 times per video.', {
+      tool('title_text', 'Flat text on the top layer, in front of everything: any font from the font guide, any weight, any colour, placed anywhere. For a hook word, a key word, a label or a stat when the brief wants clean flat type (no 3D, no chrome). 1-4 words per call; call again for a second word in another size or place. For words that sit behind the person use text_behind_subject.', {
+        text: z.string().min(1).max(60), at: z.number().int().min(0).describe('Timeline frame where it appears'), duration: z.number().int().min(3),
+        font: z.string().describe('Font from the font guide or the user\'s own fonts, e.g. Archivo'), fontWeight: z.number().int().min(100).max(900).optional().describe('Default 800'),
+        fontSize: z.number().min(20).max(600).optional().describe('Default about 12% of the frame width'), color: z.string().optional().describe('Default the theme text colour'),
+        background: z.string().optional().describe('A solid chip behind the words; omit for none'),
+        align: z.enum(['top', 'center', 'bottom']).optional().describe('Default top'),
+        x: z.number().optional().describe('Offset in px from the horizontal centre (positive = right)'), y: z.number().optional().describe('Offset in px from the aligned position (positive = down)'),
+        fadeIn: z.number().int().min(0).max(60).optional(), fadeOut: z.number().int().min(0).max(60).optional(),
+        transition: z.enum(['fade', 'slide', 'zoom', 'wipe']).optional().describe('How the fadeIn/fadeOut frames animate; zoom over 3-5 frames is a pop. Omit both fades for a hard cut in and out'),
+      }, guard(async ({text, at, duration, font, fontWeight = 800, fontSize, color, background, align = 'top', x = 0, y = 0, fadeIn, fadeOut, transition}) => {
+        this.knownFont(font);
+        const id = onTop({type: 'text', text, start: at, duration, font, fontWeight, fontSize: fontSize ?? Math.round(this.project.width * 0.12), color: color ?? this.project.theme?.text ?? '#ffffff', align, x, y, name: `Text · ${text}`,
+          ...(background && {background}), ...(fadeIn && {fadeIn}), ...(fadeOut && {fadeOut}), ...(transition && {transition})}, `text "${text}"`);
+        return {id, note: 'Check it with watch_timeline. Move or restyle it with update_clip, remove it with delete_clips.'};
+      })),
+      this.behindTool(agent),
+      tool('title_3d', 'Extruded 3D sparkle text on the top layer: chrome, gold, candy, ice or the theme accent, with a glint and twinkling sparkles. For the hook word, a title or the payoff word only (1-3 words), at most 2-3 times per video. For flat type use title_text.', {
         text: z.string().min(1).max(30), at: z.number().int().min(0), duration: z.number().int().min(10),
         face: z.enum(['chrome', 'gold', 'candy', 'ice', 'accent']).optional(), font: z.string().optional().describe('Heavy display font, default Bowlby One'),
         fontSize: z.number().min(60).max(400).optional(), align: z.enum(['top', 'center', 'bottom']).optional(), y: z.number().optional().describe('Offset in px from the aligned position'),
       }, guard(async ({text, at, duration, face = 'chrome', font = 'Bowlby One', fontSize, align = 'top', y = 0}) => {
-        const clip = {type: 'text', text, start: at, duration, font, fontSize: fontSize ?? Math.round(this.project.width * 0.16), align, y, textFx: `3d-${face}`, name: `3D · ${text}`};
-        let id;
-        edit(`3D title "${text}"`, (p) => {
-          // the top-most video track that is free there, or a new track on top
-          for (const t of p.tracks.filter((x) => x.kind === 'video')) {
-            try {
-              const r = T.addClip(p, {...clip, track: t.id});
-              id = r.clip.id;
-              return r.project;
-            } catch {}
-          }
-          const nt = T.addTrack(p, 'video');
-          const r = T.addClip(nt.project, {...clip, track: nt.track.id});
-          id = r.clip.id;
-          return r.project;
-        });
-        this.update(agent, {type: 'focus', clipId: id});
+        const id = onTop({type: 'text', text, start: at, duration, font, fontSize: fontSize ?? Math.round(this.project.width * 0.16), align, y, textFx: `3d-${face}`, name: `3D · ${text}`}, `3D title "${text}"`);
         return {id};
       })),
       tool('clear_fx', 'Remove frame treatments from a clip (all, or one kind).', {clipId: z.string(), type: z.enum(T.FX_TYPES).optional()}, guard(async ({clipId, type}) => {
@@ -1857,6 +2451,8 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       tool('get_timeline', 'Tracks, clips (with their fx), media, theme and locked characters.', {}, guard(async () => ({...JSON.parse(T.describe(this.project)), seconds: +(T.projectDuration(this.project) / this.project.fps).toFixed(2), media: this.project.media.map(({src, type, duration}) => ({src, type, seconds: duration}))}))),
       ...this.visionTools(agent).filter((t) => look.includes(t.name)),
       ...this.visualTools(agent),
+      // to move, restyle or remove the type it placed
+      ...this.timelineTools(agent, {pending: []}).filter((t) => ['update_clip', 'delete_clips', 'animate_clip', 'speed_ramp', 'gaze_camera'].includes(t.name)),
       ...this.characterTools(agent),
     ]);
     const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools});
@@ -1867,6 +2463,213 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       return {moments, report: r.output?.summary ?? r.text ?? ''};
     } finally {
       await P.commit(this.dir, `Visual Director: ${task.slice(0, 60)}`);
+    }
+  }
+
+  // The Taste Base for planners: exemplar reels (story card + craft) and the niche's target numbers.
+  tasteTool(agent, say = () => {}) {
+    return tool('taste_lookup', `${TB.TASTE_RULES} Returns exemplar reels (story spine, techniques, craft on beats, measured pacing) and the niche's targets, plus the user's style references (screenshots of fonts, text treatments and effects they want, each with a rebuild recipe). The stills and reference images come back as images you can see. Pass a style reference's recipe and image path into the briefs of the scenes that should look like it.`, {
+      query: z.string().max(400).describe('The brief or what the footage is about, in words'),
+      niche: z.string().max(40).optional(), archetype: z.enum(TB.ARCHETYPES).optional(), k: z.number().int().min(1).max(8).optional(),
+      style: z.string().max(200).optional().describe('What look to find style references for, e.g. "chrome headline", "glitch transition", "serif italic captions"'),
+    }, guard(async ({query, niche, archetype, k = 5, style}) => {
+      const cards = TB.readCards();
+      if (!cards.length) return {exemplars: [], styleRefs: [], note: 'The Taste Base is empty: the user has not added reference reels or images yet. Plan from the brief and the library.'};
+      say(`Looking up ${niche ?? 'top'} reels in the Taste Base…`);
+      const exemplars = TB.lookup(cards, {query, niche, archetype, k});
+      const styleRefs = TB.lookupStyles(cards, {query: `${style ?? ''} ${query}`, k: 4});
+      const summary = {exemplars, styleRefs, targets: TB.nicheTargets(cards, niche ?? exemplars[0]?.niche), all: TB.nicheTargets(cards)};
+      // the best exemplar's hook and payoff screenshots, then the style references, then other exemplars' stills
+      const best = exemplars[0]?.frames ?? [];
+      const key = [best.find((f) => /^hook/.test(f.label)), best.find((f) => /^payoff/.test(f.label))].filter(Boolean).map((f) => f.file);
+      const pics = [...new Set([...key, ...styleRefs.map((r) => r.image), ...exemplars.slice(key.length ? 1 : 0, 3).map((e) => e.thumb)])].filter(Boolean).slice(0, 8);
+      const images = [];
+      for (const f of pics) {
+        try {
+          images.push({type: 'image', data: fs.readFileSync(await IM.viewable(f)).toString('base64'), mimeType: 'image/jpeg'});
+        } catch {}
+      }
+      return images.length ? {summary: {...summary, images: `in order: ${pics.map((f) => path.basename(f)).join(', ')}`}, images} : summary;
+    }));
+  }
+
+  // The Story Architect as one step: looks at the footage and the user's top reels, writes story.json.
+  async storyPlan({brief, directions = [], parent, assets: srcs = []}) {
+    const architect = this.spawn('director', 'Story Architect', {parent, purpose: brief.slice(0, 4000), model: this.models.director});
+    const look = this.withUser(architect, [
+      tool('get_timeline', 'Tracks, clips and media on the timeline now.', {}, guard(async () => ({...JSON.parse(T.describe(this.project)), seconds: +(T.projectDuration(this.project) / this.project.fps).toFixed(2)}))),
+      ...this.visionTools(architect).filter((t) => ['inspect_media', 'transcribe_media', 'find_moments', 'pick_highlights', 'match_script'].includes(t.name)),
+      this.tasteTool(architect, (text) => this.update(architect, {type: 'text', text})),
+    ]);
+    const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools: look});
+    const existing = SP.readStory(this.dir);
+    const media = this.project.media.filter((m) => ['video', 'audio', 'image'].includes(m.type) && !/^media\/(sfx|es-|music-)/.test(m.src)).slice(0, 60);
+    const r = await this.drive(architect, SY.storyArchitect({...this.common(architect, brief), model: architect.model, rules: this.rules.director, brief, directions, media, existing, assets: this.resolveAssets(srcs), timeline: this.project.clips.length ? T.describe(this.project) : null, mcpServers: {studio: server}, mcpTools: look.map((t) => `mcp__studio__${t.name}`)}));
+    if (!r.output?.beats) throw new Error('The Story Architect returned no plan');
+    const {plan, fixed} = SY.normalizeStory(r.output);
+    SY.saveStory(this.dir, plan);
+    this.log({agent: 'Story Architect', agentId: architect.id, role: 'director', kind: 'note', detail: `Story: ${plan.premise} (${plan.archetype}, ${plan.beats.length} beats, payoff at ${plan.payoff.at}s)`});
+    this.update(architect, {type: 'text', text: SY.storyCard(plan)});
+    this.emit('story', plan);
+    return {plan, fixed};
+  }
+
+  storyTool(agent, say = () => {}, attach = () => {}, srcs = () => []) {
+    return tool('plan_story', `${SY.STORY_RULES} Returns the plan as a card plus the full JSON (also saved as story.json in the project).`, {
+      brief: z.string().min(10).max(8000).describe('The goal in the user\'s words, the format, the platform and anything known about the footage'),
+      change: z.string().max(2000).optional().describe('To revise the existing plan: what changed and why'),
+    }, guard(async ({brief, change}) => {
+      say('The Story Architect is writing the story plan…');
+      const {plan, fixed} = await this.storyPlan({brief: change ? `${brief}\n\nRevise the plan: ${change}` : brief, parent: agent, assets: srcs()});
+      attach([{title: 'Story plan (story.json)', prompt: SY.storyCard(plan)}]);
+      return {card: SY.storyCard(plan), fixed, plan};
+    }));
+  }
+
+  // The Critic for the agents that sign off: render, measure against the Taste Base and the story plan, score story
+  // first, return fix tasks. Rounds are counted per agent so the loop always ends.
+  criticTool(agent, say = () => {}) {
+    return tool('critique_render', `${CR.CRITIC_RULES} niche helps it pick the right exemplars (e.g. fitness, tech, food).`, {
+      niche: z.string().max(40).optional(), focus: z.string().max(300).optional().describe('What the video is about, in words, to find the exemplars'),
+    }, guard(async ({niche, focus}) => {
+      this.criticRounds ??= new Map();
+      const round = this.criticRounds.get(agent.id) ?? 0;
+      if (round > CR.MAX_ROUNDS) throw new Error(`Already critiqued ${round} times: report the last scorecard to the user instead of another round`);
+      this.criticRounds.set(agent.id, round + 1);
+      say('Rendering the cut for the Critic…');
+      await this.sceneFootage({say}).catch(() => {});
+      const out = await renderProject(this.dir, this.project, {quality: 'small', signal: this.abort.signal});
+      const file = path.join(this.dir, '.cache', 'critic', path.basename(out));
+      fs.mkdirSync(path.dirname(file), {recursive: true});
+      fs.renameSync(out, file);
+      try {
+        await SP.master(file).catch(() => {});
+        const r = await CR.critique(file, {dir: this.dir, project: this.project, story: SP.readStory(this.dir), niche, query: focus ?? this.project.title, earshot: this.earshot, auth: this.auth, model: agent.model, round, say, drive: (st) => this.drive(agent, st)});
+        this.log({agent: 'Critic', agentId: agent.id, role: 'reviewer', kind: 'note', detail: `Round ${round}: story ${r.scores.story}, overall ${r.scores.overall} → ${r.pass ? 'pass' : 'fix'}`});
+        return {pass: r.pass, scores: r.scores, story: r.story, roundsLeft: Math.max(0, CR.MAX_ROUNDS - round), fixes: CR.fixBrief(r), report: `notes/critic-${r.at}.json`};
+      } finally {
+        fs.rmSync(file, {force: true});
+      }
+    }));
+  }
+
+  // The tool the Orchestrator and the Director use to ask the Librarian; its direction joins the job's directions.
+  librarianTool(agent, say, attach) {
+    return tool('ask_librarian', 'The Librarian searches the whole library (the user\'s studied styles and saved briefs, built-in presets, about 230 motion prompts with previews, installed and installable skills, motion graphics from the user\'s other projects, pipeline templates), looks at the best candidates and returns creative direction and inspiration, attached for you and the whole team. With apply it also uses its picks: builds motion graphics from prompts or styles, reuses scenes from other projects, attaches skill recipes.', {
+      brief: z.string().describe('What the video is, its mood, format and platform, and what you need from the library (a look, a moment such as the hook or end card, a technique); in per-scene mode, the scenes or beats'),
+      per_scene: z.boolean().optional().describe('A pick for each scene or beat (at most 3 different looks) instead of one direction'),
+      apply: z.boolean().optional().describe('Also use the picks on the timeline (build or reuse scenes). Default: direction only'),
+    }, guard(async ({brief, per_scene = false, apply = false}) => {
+      say(apply ? 'Asking the Librarian to find and use material from the library…' : 'Asking the Librarian for direction from the library…');
+      const r = await this.askLibrarian({brief, perScene: per_scene, apply, parent: agent});
+      attach(r.directions);
+      return {direction: r.direction, picks: r.picks.map(({id, title, covers, fit, take, adapt, why}) => ({id, title, covers, fit, take, adapt, why})), used: r.used, summary: r.summary, attached: r.directions.map((d) => d.title)};
+    }));
+  }
+
+  // ---- Librarian: searches the whole library (styles, briefs, presets, prompts, skills, scenes from other projects,
+  // pipelines), turns it into direction for the Director, and in apply mode builds or reuses what it picks ----
+  async askLibrarian({brief, perScene = false, apply = false, parent}) {
+    const agent = this.spawn('specialist', 'Librarian', {parent, purpose: brief.slice(0, 4000), model: MODELS.librarian});
+    const index = LB.libraryIndex({currentDir: this.dir});
+    const byId = (id) => index.find((i) => i.id === id) ?? index.find((i) => i.title.toLowerCase() === String(id).trim().toLowerCase()) ?? (() => {
+      throw new Error(`No library item "${id}"; use search_library`);
+    })();
+    const img = (file) => ({type: 'image', data: fs.readFileSync(file).toString('base64'), mimeType: file.endsWith('.png') ? 'image/png' : 'image/jpeg'});
+    const edit = (label, fn) => this.apply(fn, `${agent.name}: ${label}`, agent);
+    const pending = [];
+    const used = [];
+    const attached = [];
+    const freeName = (want) => {
+      let n = String(want).replace(/[^A-Za-z0-9]/g, '').replace(/^[^A-Z]+/, '') || 'LibraryScene';
+      n = n[0].toUpperCase() + n.slice(1);
+      for (let i = 2; this.project.clips.some((c) => c.scene === n) || fs.existsSync(P.sceneFile(this.dir, n)); i++) n = `${n.replace(/\d+$/, '')}${i}`;
+      return n;
+    };
+    const place = {start: z.number().int().min(0).describe('Timeline frame'), duration: z.number().int().min(1).optional(), track: z.string().optional()};
+    const applyOnly = () => {
+      if (!apply) throw new Error('Direction mode: recommend it in your answer instead of changing the timeline');
+    };
+    const tools = this.withUser(agent, [
+      tool('get_timeline', 'Tracks, clips and scenes on the timeline now.', {}, guard(async () => JSON.parse(T.describe(this.project)))),
+      tool('search_library', `Search the whole library in plain words (mood, format, subject, motion, type, a moment like "logo end card"). Ranked, free: search as often as you like. Kinds: ${LB.KINDS.join(', ')}. Counts now: ${JSON.stringify(LB.libraryCounts(index))}.`, {
+        query: z.string().min(2),
+        kinds: z.array(z.enum(LB.KINDS)).optional().describe('Only these kinds'),
+        limit: z.number().int().min(1).max(25).optional(),
+      }, guard(async ({query, kinds, limit = 10}) => LB.searchLibrary(index, query, {kinds, limit}))),
+      tool('read_item', 'The full text of a library item: a prompt or brief, a style with its breakdown, a skill\'s recipe, a past scene\'s brief and code.', {id: z.string()}, guard(async ({id}) => {
+        const i = byId(id);
+        const text = i.text();
+        return {id: i.id, kind: i.kind, title: i.title, by: i.by, text: text.length > 24000 ? `${text.slice(0, 24000)}\n…(cut)` : text};
+      })),
+      tool('look_item', 'See a library item: the preview frame of a prompt or style, or the stills of a past scene.', {id: z.string()}, async ({id}) => {
+        try {
+          const i = byId(id);
+          if (!i.images.length) return {content: [{type: 'text', text: `${i.title} has no image; judge it by its text`}]};
+          return {content: [{type: 'text', text: `${i.title} (${i.kind}):`}, ...i.images.slice(0, 3).map(img)]};
+        } catch (e) {
+          return {content: [{type: 'text', text: e.message}], isError: true};
+        }
+      }),
+      tool('build_from_library', 'Apply mode. Build a new motion graphic from a prompt, brief, style or preset, adapted to this video. A Builder gets the item\'s full text plus your adaptation. Returns the clip id; the scene appears when built.', {
+        id: z.string(), name: z.string().describe('PascalCase scene name'), adapt: z.string().min(10).describe('This video\'s content (words, subject, brand, media paths) and what to change from the item'), ...place,
+      }, guard(async ({id, name, adapt, start, duration = 90, track}) => {
+        applyOnly();
+        const i = byId(id);
+        if (!['prompt', 'brief', 'style', 'preset'].includes(i.kind)) throw new Error(`Build from a prompt, brief, style or preset; ${i.kind} items use ${i.kind === 'scene' ? 'reuse_scene' : 'use_skill'}`);
+        const scene = freeName(name);
+        const sceneBrief = `${adapt}\n\nBuild it in the craft of the library ${i.kind} "${i.title}" (by ${i.by}). Keep its look and motion; the content above replaces its subject, words and brand.\n\n---\n${i.text().slice(0, 12000)}`;
+        const r = edit(`motion graphic ${scene} from "${i.title}"`, (p) => T.addClip(p, {type: 'scene', scene, name: scene, brief: sceneBrief, start, duration, track}));
+        pending.push(this.buildScene({name: scene, brief: sceneBrief, clipId: r.clip.id, durationInFrames: duration}, this.project.style, undefined, this.sceneAssets([], adapt)));
+        used.push({id: i.id, did: `built ${scene} (${r.clip.id})`});
+        return {id: r.clip.id, scene, status: 'building'};
+      })),
+      tool('reuse_scene', 'Apply mode. Put a motion graphic from another project on this timeline: its code and the media it uses are copied in. Give change to have a Builder adapt it (new words, colours, timing); without it the scene is used as it is.', {
+        id: z.string().describe('A scene item id'), name: z.string().optional(), change: z.string().optional(), ...place,
+      }, guard(async ({id, name, change, start, duration, track}) => {
+        applyOnly();
+        const i = byId(id);
+        const scene = freeName(name ?? i.scene);
+        const {media} = LB.copyScene(i, this.dir, scene);
+        P.syncScenes(this.dir);
+        const len = duration ?? i.duration ?? 90;
+        const r = edit(`reuse ${i.scene} as ${scene}`, (p) => T.addClip(p, {type: 'scene', scene, name: scene, brief: i.brief, start, duration: len, track}));
+        if (change) pending.push(this.buildScene({name: scene, brief: i.brief, clipId: r.clip.id, durationInFrames: len}, this.project.style, change, this.sceneAssets([], `${i.brief} ${change}`)));
+        used.push({id: i.id, did: `reused as ${scene} (${r.clip.id})${change ? ', adapting' : ''}`});
+        return {id: r.clip.id, scene, media, status: change ? 'adapting' : 'placed'};
+      })),
+      tool('use_skill', 'Attach an installed skill\'s recipe for the team (the Director and Builders get it with your direction).', {id: z.string(), why: z.string()}, guard(async ({id, why}) => {
+        const i = byId(id);
+        if (i.kind !== 'skill') throw new Error(i.kind === 'motion-skill' ? 'Not installed yet: install_skill first' : `${i.title} is not a skill`);
+        attached.push({title: `Skill: ${i.title}`, prompt: `${why}\n\n${i.text().slice(0, 12000)}`});
+        used.push({id: i.id, did: 'recipe attached'});
+        return {attached: i.title};
+      })),
+      tool('install_skill', 'Install a prompt-motion skill from its GitHub repo into the studio, so agents can use it. Asks the user first.', {id: z.string(), why: z.string()}, guard(async ({id, why}) => {
+        const i = byId(id);
+        if (i.kind !== 'motion-skill' || !i.repo) throw new Error(`${i.title} has no repo to install from`);
+        const answer = await this.ask(agent, `Install the skill "${i.title}" by ${i.by} from ${i.repo}? ${why}`, ['Install', 'Skip']);
+        if (!/^install|^yes/i.test(String(answer).trim())) return {installed: false, note: `The user said: ${answer}`};
+        const added = await addSkillRepo(i.repo);
+        return {installed: added.map((a) => a.name ?? a), note: 'Installed; use_skill can attach it now under kind skill (search again)'};
+      })),
+    ]);
+    const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 60 * 60 * 1000, tools});
+    try {
+      const r = await this.drive(agent, librarian({...this.common(agent, brief), model: agent.model, rules: this.rules.specialist, brief, perScene, apply, timeline: T.describe(this.project), mcpServers: {studio: server}, mcpTools: tools.map((t) => `mcp__studio__${t.name}`)}));
+      await Promise.all(pending);
+      const picks = (r.output?.picks ?? []).filter((p) => index.some((i) => i.id === p.id));
+      for (const p of picks) this.log({agent: agent.name, agentId: agent.id, role: 'specialist', kind: 'note', detail: `Picked "${p.title}" for ${p.covers} (${p.fit}/10): ${p.why}`});
+      // direction for the Director: the Librarian's paragraph, each pick's full text with what to take and change, and attached skills
+      const directions = [
+        ...(r.output?.direction ? [{title: 'Library direction', prompt: r.output.direction}] : []),
+        ...picks.filter((p) => !['scene', 'skill', 'motion-skill', 'pipeline'].includes(index.find((i) => i.id === p.id).kind)).map((p) => ({title: `${p.title} (${p.covers})`, prompt: `Take: ${p.take}${p.adapt ? `\nAdapt for this video: ${p.adapt}` : ''}\n\n${index.find((i) => i.id === p.id).text().slice(0, 12000)}`})),
+        ...picks.filter((p) => index.find((i) => i.id === p.id).kind === 'scene').map((p) => ({title: `Reference scene: ${p.title}`, prompt: `Take: ${p.take}${p.adapt ? `\nAdapt: ${p.adapt}` : ''}\n\n${index.find((i) => i.id === p.id).brief}`})),
+        ...attached,
+      ];
+      return {picks, direction: r.output?.direction ?? '', directions, used, summary: r.output?.summary ?? r.text ?? ''};
+    } finally {
+      if (used.length) await P.commit(this.dir, `Librarian: ${brief.slice(0, 60)}`);
     }
   }
 
@@ -1900,7 +2703,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     const tools = this.withUser(agent, [
       ...pick(this.timelineTools(agent, {pending}), ['get_timeline', 'update_clip', 'delete_clips']),
       ...pick(this.motionTools(agent, {pending}), ['get_scene_text', 'edit_scene_text', 'revise_motion_graphic']),
-      ...pick(this.finishTools(agent), ['set_look']),
+      ...pick(this.finishTools(agent), ['set_look', 'clean_footage']),
       ...pick(this.visualTools(agent), ['clear_fx']),
       ...pick(this.visionTools(agent), ['watch_timeline']),
     ]);
@@ -1949,9 +2752,20 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       ...this.visionTools(agent).filter((t) => t.name !== 'export_still'),
       ...this.finishTools(agent).filter((t) => t.name !== 'compose_music'),
       ...this.audioTools(agent).map(keep),
+      // the soundtrack is the Director's call: it places, removes and mixes audio itself instead of sending it to a builder
+      ...this.musicTools(agent).filter((t) => ['place_music', 'fit_music', 'shortlist_music'].includes(t.name)),
+      ...this.timelineTools(agent, {pending: []}).filter((t) => ['add_clip', 'update_clip', 'delete_clips'].includes(t.name)),
       tool('build_plan', 'Builders make every shot you write in parallel and the Reviewer audits them. at = timeline frame to insert at (default: the end).', {
         title: z.string(), style: z.string().describe('The unified style: palette (hex), fonts, motion language, finish'), shots: z.array(shot).min(1), at: z.number().int().min(0).optional(),
       }, guard(async ({title, style, shots, at}) => {
+        // builders write motion graphics; a shot that is only a mix job (music, effects, ducking) can't be built
+        const AUDIO = /\b(duck(ing|s)?|loudness|lufs|sfx|sound effects?|music (track|clip)s?|audio clips?|mix(ing)?|dB)\b/gi;
+        const VISUAL = /\b(text|title|logo|graphic|animat\w*|background|colou?r|font|typography|layout|shape|card)\b/i;
+        const mixOnly = shots.filter((s) => {
+          const n = (`${s.name} ${s.brief}`.match(AUDIO) ?? []).length;
+          return n >= 4 || (n >= 2 && !VISUAL.test(s.brief));
+        });
+        if (mixOnly.length) throw new Error(`${mixOnly.map((s) => s.name).join(', ')} ${mixOnly.length > 1 ? 'are' : 'is'} audio work, not a motion graphic. Do it yourself: delete_clips for old audio, place_music for the track, add_sfx (search or src) for effects, duck_music for the mix, inspect_media to check loudness.`);
         say(`Briefing Builders on ${shots.length} scenes…`);
         await this.build({plan: {title, style, shots, assets: allSrcs()}, at, parent: agent});
         return {built: shots.map((s) => s.name), timeline: JSON.parse(T.describe(this.project))};
@@ -1976,6 +2790,10 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         return {brief: r.brief, finder: r.report, timeline: JSON.parse(T.describe(this.project))};
       })),
     ];
+    tools.push(this.librarianTool(agent, say, (d) => (directions = [...directions, ...d])));
+    tools.push(this.tasteTool(agent, say));
+    tools.push(this.storyTool(agent, say, (d) => (directions = [...directions, ...d]), allSrcs));
+    tools.push(this.criticTool(agent, say));
     tools.push(...this.savers(agent));
     tools.splice(0, tools.length, ...this.withUser(agent, tools));
     const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools});
@@ -2033,6 +2851,10 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         directions = [...directions, {title: ref.title, prompt: ref.prompt}];
         return {title: ref.title, direction: ref.prompt};
       })),
+      this.librarianTool(agent, say, (d) => (directions = [...directions, ...d])),
+      this.tasteTool(agent, say),
+      this.storyTool(agent, say, (d) => (directions = [...directions, ...d]), allSrcs),
+      this.criticTool(agent, say),
       tool('set_tasks', 'Publish or update the task board: every task with its owner and status. Call it after dividing the goal and again as tasks finish.', {
         tasks: z.array(z.object({title: z.string(), owner: z.enum(['director', 'editor', 'builders', 'music', 'visual', 'specialist', 'orchestrator']), detail: z.string().optional(), status: z.enum(['todo', 'doing', 'done', 'blocked']).optional()})).min(1).max(20),
       }, guard(async ({tasks}) => {
@@ -2081,6 +2903,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     this.exportAbort = new AbortController();
     const mine = this.exportAbort;
     P.syncScenes(this.dir);
+    await this.sceneFootage().catch(() => {});
     await P.commit(this.dir, 'Export');
     if (mine.signal.aborted) throw new Error('Export stopped');
     this.log({agent: 'You', role: 'user', kind: 'export', detail: `Export ${opts.format ?? 'mp4'}`});
@@ -2090,6 +2913,16 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       .then(async (out) => {
         if (mine.signal.aborted) throw new Error('Export stopped');
         onProgress({progress: 1, stage: 'muxing', cleaning: true});
+        // the Sound Pass's last step: social loudness (-14 LUFS, -1 dBTP), video copied untouched
+        if (opts.master !== false) {
+          onProgress({progress: 1, stage: 'mastering', cleaning: true});
+          try {
+            const m = await SP.master(out);
+            this.log({agent: 'Sound Pass', role: 'soundtrack', kind: 'note', detail: m.skipped ? `master skipped: ${m.skipped}` : `mastered ${m.before} → ${m.after} LUFS, true peak ${m.truePeak} dBTP`});
+          } catch (err) {
+            this.log({agent: 'Sound Pass', role: 'soundtrack', kind: 'error', detail: err.message});
+          }
+        }
         await cleanMetadata(out);
         return out;
       })

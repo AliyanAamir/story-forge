@@ -17,9 +17,9 @@ test('the sound pack has recorded takes for every kind, each file present with a
   assert.notEqual(take('whoosh', 0).file, take('whoosh', 1).file, 'repeat uses rotate');
 });
 
-test('fonts: every grouped font has a loader and the list is wide', () => {
-  const ts = fs.readFileSync(new URL('../template/src/kit/fonts.ts', import.meta.url), 'utf8');
-  for (const f of FONTS) assert.ok(ts.includes(`'${f}':`), f);
+test('fonts: every grouped font ships as local files and the list is wide', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('../assets/fonts/manifest.json', import.meta.url), 'utf8'));
+  for (const f of FONTS) for (const {file} of manifest[f] ?? assert.fail(f)) assert.ok(fs.existsSync(new URL(`../assets/fonts/${file}`, import.meta.url)), file);
   assert.ok(FONTS.length >= 80);
   assert.equal(new Set(FONTS).size, FONTS.length, 'no font listed twice');
   assert.ok(Object.keys(FONT_GROUPS).length >= 8);

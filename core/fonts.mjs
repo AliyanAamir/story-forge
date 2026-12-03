@@ -1,4 +1,4 @@
-// Fonts the motion kit can load (template/src/kit/fonts.ts, generated from this list by scripts/gen-fonts.mjs;
+// Fonts the motion kit can load (assets/fonts, downloaded from this list by scripts/gen-fonts.mjs;
 // a test keeps them in step). Grouped by personality so the Director picks type by the mood of the video,
 // not by habit. User-added fonts (Space → Fonts) are appended at runtime.
 export const FONT_GROUPS = {
@@ -14,7 +14,25 @@ export const FONT_GROUPS = {
 };
 export const FONTS = Object.values(FONT_GROUPS).flat();
 // for prompts: every group with its fonts on one line
-export const FONT_GUIDE = Object.entries(FONT_GROUPS).map(([g, f]) => `- ${g}: ${f.join(', ')}`).join('\n');
+// Pairings that are known to work: [display, body, what it is for]. The body face also sets the one contrasting
+// accent word or line, so a video has two voices, never one font shouting everything.
+export const FONT_PAIRS = [
+  ['Bricolage Grotesque', 'Instrument Serif', 'modern creator, startup, talking head: heavy tight grotesk, serif for the quiet line'],
+  ['Instrument Serif', 'Hanken Grotesk', 'editorial, story, quotes: large calm serif, small grotesk labels'],
+  ['Fraunces', 'Familjen Grotesk', 'warm, personal, food, lifestyle'],
+  ['Gloock', 'Schibsted Grotesk', 'luxury, fashion, product'],
+  ['Syne', 'DM Sans', 'brand, music, design'],
+  ['Unbounded', 'Manrope', 'tech, launch, bold product'],
+  ['League Gothic', 'Space Grotesk', 'hype, sport, countdown: tall condensed, technical small type'],
+  ['Bebas Neue', 'Bricolage Grotesque', 'trailer, documentary titles'],
+  ['Anton', 'Instrument Serif', 'loud hook with one elegant counter-line'],
+  ['Dela Gothic One', 'Familjen Grotesk', 'street, pop, meme with taste'],
+];
+export const TYPE_RULES = `Type rules: two families per video (a pairing below or your own display + body), the display face for the few big words, the body face for everything else and for the one contrasting accent line. Three sizes at most: hero, support, label. Grotesk and serif headlines are set tight (letter-spacing -0.02em to -0.04em) in sentence case or caps by intent, never everything in caps; wide spacing only on small caps labels. Condensed impact faces (Anton, Bebas Neue, League Gothic) are for one hook, not the whole video.`;
+export const FONT_GUIDE = `${Object.entries(FONT_GROUPS).map(([g, f]) => `- ${g}: ${f.join(', ')}`).join('\n')}
+Pairings that work (display + body):
+${FONT_PAIRS.map(([d, b, use]) => `- ${d} + ${b}: ${use}`).join('\n')}
+${TYPE_RULES}`;
 
 // every font an agent may use: the curated list plus the user's own
 export const allFonts = (user = []) => [...FONTS, ...user.filter((u) => !FONTS.includes(u))];

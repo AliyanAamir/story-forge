@@ -1,0 +1,48 @@
+<template>
+  <!-- An infographic combined with the footage: the product's real screen fills the top of the frame and fades into
+       the picture, the speaker stays in the lower part, and a lit caption names the step on the seam. The screen is
+       detailed (brand, headline, prompt, drop zone, thumbnails) and gets used: the prompt types, a thumbnail is picked.
+       Transparent below the fade. Place it on a clip where the speaker sits low in the frame, or scale the clip down. -->
+  <style>
+    #root { position: absolute; inset: 0; }
+    #screeninfo-plate { position: absolute; inset: 0 0 34% 0; background: linear-gradient(180deg, #080a10 0%, #0b1020 62%, rgba(11,16,32,.86) 80%, transparent 100%); }
+    #screeninfo-grid { opacity: .35; --cell: 120px; }
+    #screeninfo-win { position: absolute; left: 6%; right: 6%; top: 7%; height: 47%; font-size: 52px; }
+    #screeninfo-step { position: absolute; left: 0; right: 0; top: 58.5%; margin: 0; text-align: center; color: #fff; font-family: var(--sf-sans); font-weight: 700; font-size: 62px; letter-spacing: -0.015em; }
+  </style>
+  <div id="root" data-composition-id="ScreenInfo" data-width="1080" data-height="1920">
+    <div id="screeninfo-plate"><div id="screeninfo-grid" class="sf-gridglow"></div></div>
+    <div id="screeninfo-win" class="sf-screen">
+      <div class="sf-screen-bar"><i></i><i></i><i></i><span style="margin-left: .6em" data-sf-text="app">storyforge</span></div>
+      <div class="sf-screen-body">
+        <div class="sf-screen-brand"><span data-sf-icon="sparkles"></span><span data-sf-text="brand">Storyforge</span></div>
+        <p class="sf-screen-h" data-sf-text="headline">What are we editing today?</p>
+        <p class="sf-screen-p" data-sf-text="sub">Bring in your media and let's get started.</p>
+        <div class="sf-screen-prompt"><b id="screeninfo-ask" data-sf-text="prompt">Cut this into a 30 second reel with captions</b><span>Reply ⌄</span></div>
+        <div class="sf-screen-drop" data-sf-text="drop">Drag and drop, or click here to add images, videos or audio</div>
+        <div class="sf-screen-thumbs">
+          <div>Vlog</div><div>Film</div><div id="screeninfo-pick">Podcast</div><div>Interview</div><div>Travel</div>
+        </div>
+      </div>
+    </div>
+    <p id="screeninfo-step" data-sf-text="step">Upload your footage</p>
+    <div id="screeninfo-ptr" class="sf-o-cursor"></div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.icons();
+      tl.fromTo('#screeninfo-plate', {opacity: 0}, {opacity: 1, duration: 0.5, ease: 'power2.out'}, 0);
+      tl.fromTo('#screeninfo-win', {y: 90, rotationX: 14, opacity: 0, transformPerspective: 1400}, {y: 0, rotationX: 0, opacity: 1, duration: 0.8, ease: 'power3.out'}, 0.1);
+      tl.fromTo('#screeninfo-win .sf-screen-body > *', {y: 22, opacity: 0}, {y: 0, opacity: 1, duration: 0.45, ease: 'power2.out', stagger: 0.07}, 0.35);
+      sf.typeOn(tl, '#screeninfo-ask', {at: 0.95, cps: 34});
+      sf.focus(tl, '#screeninfo-step', {at: 0.5, dur: 0.6});
+      sf.glow(tl, '#screeninfo-step', {at: 0.9, amount: 0.75});
+      sf.cursor(tl, '#screeninfo-ptr', {at: 2.0, from: [900, 1250], to: [545, 905], dur: 0.6, out: 3.2});
+      tl.fromTo('#screeninfo-pick', {'--sel': 0}, {'--sel': 1, duration: 0.2, ease: 'back.out(2)', immediateRender: true}, 2.65);
+      tl.to('#screeninfo-win, #screeninfo-plate, #screeninfo-step', {opacity: 0, y: -30, duration: 0.4, ease: 'power2.in'}, 3.4);
+      tl.set({}, {}, 3.85);
+      sf.done('ScreenInfo', tl);
+    })();
+  </script>
+</template>

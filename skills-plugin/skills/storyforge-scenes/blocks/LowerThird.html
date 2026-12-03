@@ -1,0 +1,26 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #lowerthird-box { position: absolute; left: 6%; bottom: 24%; display: flex; flex-direction: column; gap: 10px; }
+    #lowerthird-bar { width: 120px; height: 10px; background: var(--sf-accent); border-radius: 5px; transform-origin: left center; }
+    #lowerthird-title { font-size: 76px; }
+    #lowerthird-sub { font-size: 40px; }
+  </style>
+  <div id="root" data-composition-id="LowerThird" data-width="1080" data-height="1920">
+    <div id="lowerthird-box">
+      <div id="lowerthird-bar"></div>
+      <h2 id="lowerthird-title" class="sf-display" data-sf-text="title">Maya Chen</h2>
+      <p id="lowerthird-sub" class="sf-sans sf-muted" data-sf-text="sub">Founder, Northwind</p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      tl.fromTo('#lowerthird-bar', {scaleX: 0}, {scaleX: 1, duration: 0.4, ease: 'cut'}, 0.1);
+      sf.kinetic(tl, '#lowerthird-title', {at: 0.2, by: 'word', preset: 'mask'});
+      sf.reveal(tl, '#lowerthird-sub', {at: 0.45, preset: 'left'});
+      sf.exit(tl, '#lowerthird-box', {at: 3.4});
+      sf.done('LowerThird', tl);
+    })();
+  </script>
+</template>

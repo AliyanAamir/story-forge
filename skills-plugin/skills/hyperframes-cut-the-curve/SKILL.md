@@ -5,6 +5,20 @@ metadata:
   internal: true
 ---
 
+**In Storyforge.** The GSAP in this catalog runs unchanged on a scene's timeline (`sf.timeline()`); the eases
+`cut`, `carry`, `launch` and `nudge` are registered. Waterfall entry and the nudge curve are in-scene techniques:
+use them as written. The five seams span two scenes: write the exit half at the end of the outgoing scene and the
+entry half at the start of the incoming scene, with matched axis, direction, speed and duration, so the cut lands
+mid-motion on both sides.
+
+| The skill says | In Storyforge |
+| --- | --- |
+| the master timeline / `index.html` / `window.__timelines["main"]` | written by the app from the timeline; never edit it. A seam is the cut between two clips: put the exit tween at the end of the outgoing scene and the entry tween at the start of the incoming one, or ask the editor for a timeline transition |
+| `compositions/<name>.html` | `scenes/<Name>.html` (`storyforge-scenes`) |
+| `assets/<file>` | `public/media/<file>`; fonts are installed |
+| `window.__timelines["<id>"] = tl` | `sf.done('<Name>', tl)` |
+| `npx hyperframes …` (lint, check, snapshot, render) | the app checks scenes; `preview_scene` shows frames; the user exports |
+
 # Cut the Curve — the technique catalog
 
 Five SEAM techniques, one principle: **cut at peak velocity, match direction and speed

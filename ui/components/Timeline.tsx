@@ -1,6 +1,7 @@
+import {createPortal} from 'react-dom';
 import React, {memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Icon} from './Icon';
-import {Agent, Clip, end, Gesture, op, Project, projectDuration, snap, tc} from '../api';
+import {Agent, call, Clip, end, Gesture, op, Project, projectDuration, snap, tc} from '../api';
 import {Cursor} from './Preview';
 import {Avatar} from './Avatar';
 import {ContextMenu, MenuItem, MenuState} from './ContextMenu';
@@ -462,7 +463,7 @@ const ClipView = memo(function ClipView({c, top, height, dim, ppf, fps, sel, wor
   return (
     <div
       className={`clip ${c.type} ${sel ? 'selected' : ''} ${worker ? 'working' : ''} ${dim ? 'dim' : ''}`}
-      style={{left: c.start * ppf, width: Math.max(4, c.duration * ppf), top: top + 3, height: height - 6, ['--clip' as any]: TYPE_COLOR[c.type], ['--agent' as any]: worker, backgroundImage: thumb ? `url("${thumb}")` : undefined}}
+      style={{left: c.start * ppf, width: Math.max(4, c.duration * ppf), top: top + 3, height: height - 6, ['--clip' as any]: TYPE_COLOR[c.type], ['--agent' as any]: worker, backgroundImage: thumb && c.type !== 'video' ? `url("${thumb}")` : undefined}}
       onPointerDown={(e) => h.current.drag(e, c, 'move')}
       onDoubleClick={(e) => h.current.cut(e, c)}
       onContextMenu={(e) => h.current.menu(e, c)}
@@ -473,11 +474,57 @@ const ClipView = memo(function ClipView({c, top, height, dim, ppf, fps, sel, wor
         {c.type !== 'video' && c.type !== 'image' && <Icon name={c.type === 'scene' ? 'sparkles' : c.type === 'text' || c.type === 'captions' ? 'type' : 'music'} size={12} />}<b>{c.name ?? c.scene ?? c.text ?? c.src?.split('/').pop()}</b>
         <span>{(c.duration / fps).toFixed(1)}s</span>
       </div>
+      {c.type === 'video' && c.src && thumb && <Filmstrip c={c} base={thumb.slice(0, thumb.indexOf('.cache/'))} fps={fps} ppf={ppf} height={height - 6} />}
       {wave && <Wave url={wave} from={(c.trimBefore ?? 0) / fps} seconds={(c.duration * (c.speed ?? 1)) / fps} />}
       <div className="handle r" onPointerDown={(e) => h.current.drag(e, c, 'right')} />
     </div>
   );
 });
+
+// Frames of the clip along its length (sampled once per file by core/strips.mjs), following trim and speed.
+// Hovering shows the frame under the pointer, large, with its time in the source.
+type Strip = {step: number; count: number; width: number; height: number; duration: number};
+const stripCache = new Map<string, Promise<Strip | null>>();
+const Filmstrip = memo(function Filmstrip({c, base, fps, ppf, height}: {c: Clip; base: string; fps: number; ppf: number; height: number}) {
+  const [strip, setStrip] = React.useState<Strip | null>(null);
+  const [hover, setHover] = React.useState<{x: number; y: number; img: string; t: number} | null>(null);
+  const name = c.src!.split('/').pop()!;
+  React.useEffect(() => {
+    if (!stripCache.has(name)) stripCache.set(name, call<Strip>('media:strip', c.src).catch(() => null));
+    let live = true;
+    stripCache.get(name)!.then((s) => live && setStrip(s));
+    return () => void (live = false);
+  }, [name]);
+  if (!strip || height < 14) return null;
+  const tileW = Math.max(8, height * (strip.width / strip.height));
+  const width = c.duration * ppf;
+  const n = Math.min(240, Math.ceil(width / tileW));
+  const speed = c.speed ?? 1;
+  const frameAt = (x: number) => {
+    const sec = ((c.trimBefore ?? 0) + (x / ppf) * speed) / fps;
+    return {i: Math.max(1, Math.min(strip.count, Math.round(sec / strip.step) + 1)), sec};
+  };
+  const img = (i: number) => `${base}.cache/strips/${encodeURIComponent(name)}/${String(i).padStart(4, '0')}.jpg`;
+  const move = (e: React.PointerEvent) => {
+    if (e.buttons) return setHover(null);
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const {i, sec} = frameAt(e.clientX - r.left);
+    setHover({x: e.clientX, y: r.top, img: img(i), t: sec});
+  };
+  return (
+    <div className="filmstrip" onPointerMove={move} onPointerLeave={() => setHover(null)} onPointerDown={() => setHover(null)}>
+      {Array.from({length: n}, (_, k) => <img key={k} src={img(frameAt(k * tileW + tileW / 2).i)} style={{left: k * tileW, width: tileW}} alt="" draggable={false} loading="lazy" />)}
+      {hover && createPortal(
+        <div className="frame-peek" style={{left: hover.x, top: hover.y}}>
+          <img src={hover.img} alt="" />
+          <span>{fmtTime(hover.t)}</span>
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+});
+const fmtTime = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 
 // Peaks are 50 per second of source (core/project.mjs PEAKS_PER_SEC); fetched once per file.
 const PEAKS_PER_SEC = 50;

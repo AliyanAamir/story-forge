@@ -114,8 +114,8 @@ export function removeSkill(name) {
 // Which built-in skills each agent gets. Every skill offered costs tokens on every request (its description is in
 // the prompt) and a loaded skill costs far more, so each agent only sees the few that fit its job; the rest stay
 // installed (visible in Settings) but are not offered. Skills the user adds themselves go to every agent.
-const MOTION = ['motion-design', 'remotion-scenes', 'remotion-best-practices', 'remotion-multimedia', 'remotion-markup', 'bang-motion', 'animated-shorts', 'anything2explainer', 'openmontage-motion-graphics', 'openmontage-canvas-procedural-animation', 'openmontage-svg-character-animation', 'openmontage-d3-viz', 'hyperframes-motion-doctrine'];
-const EDIT = ['video-editing', 'social-formats', 'herk-short-form-edit', 'herk-edit-video', 'herk-cut-silences', 'herk-cut-mistakes', 'herk-hyperframes-video-beats', 'hyperframes-seam-craft', 'hyperframes-captions-overlay', 'openmontage-sound-effects', 'ffmpeg-skill'];
+const MOTION = ['storyforge-scenes', 'motion-design', 'hyperframes', 'hyperframes-cut-the-curve', 'hyperframes-oversized-cursor', 'bang-motion', 'animated-shorts', 'anything2explainer', 'openmontage-motion-graphics', 'openmontage-canvas-procedural-animation', 'openmontage-svg-character-animation', 'openmontage-d3-viz', 'hyperframes-motion-doctrine'];
+const EDIT = ['video-editing', 'social-formats', 'herk-short-form-edit', 'herk-edit-video', 'herk-cut-silences', 'herk-cut-mistakes', 'herk-hyperframes-video-beats', 'hyperframes-seam-craft', 'hyperframes-captions-overlay', 'openmontage-sound-effects', 'ffmpeg-skill', 'earshot'];
 const STORY = ['social-formats', 'video-editing', 'reel-breakdown', 'herk-video-storytelling', 'herk-short-form-video', 'herk-style-library', 'video-talkcraft', 'video-shotcraft', 'anything2explainer', 'animated-shorts', 'openmontage-create-video', 'motion-design'];
 const MUSIC = ['openmontage-music', 'openmontage-music-to-video', 'herk-hyperframes-video-beats'];
 const RESEARCH = ['reel-breakdown', 'social-formats', 'herk-style-library', 'video-editing'];
@@ -127,15 +127,15 @@ export const ROLE_SKILLS = {
   orchestrator: ['social-formats', 'reel-breakdown', 'herk-make-a-video', 'openmontage-create-video', ...GENERATE],
   director: [...STORY, ...GENERATE],
   builder: MOTION,
-  reviewer: ['motion-design', 'remotion-best-practices', 'hyperframes-motion-doctrine'],
+  reviewer: ['motion-design', 'hyperframes-motion-doctrine', 'storyforge-scenes'],
   editor: [...EDIT, ...GENERATE],
   scout: RESEARCH,
-  music: MUSIC,
-  soundtrack: [...MUSIC, 'openmontage-sound-effects'],
+  music: [...MUSIC, 'real-sound'],
+  soundtrack: [...MUSIC, 'openmontage-sound-effects', 'earshot', 'real-sound'],
   visual: ['motion-design', 'hyperframes-motion-doctrine', 'reel-breakdown'],
 };
 // specialists get the skills of what they can do
-const CAP_SKILLS = {timeline: EDIT, motion: MOTION, audio: [...MUSIC, 'openmontage-sound-effects'], research: RESEARCH, vision: RESEARCH, product: ['motion-design', 'remotion-scenes'], generate: GENERATE};
+const CAP_SKILLS = {timeline: EDIT, motion: MOTION, audio: [...MUSIC, 'openmontage-sound-effects', 'earshot', 'real-sound'], research: RESEARCH, vision: RESEARCH, product: ['motion-design', 'storyforge-scenes'], generate: GENERATE};
 export function skillsFor(role, capabilities) {
   if (role === 'specialist') return [...new Set((capabilities ?? []).flatMap((c) => CAP_SKILLS[c] ?? []))];
   return ROLE_SKILLS[role] ?? null; // null: an unknown role gets everything
@@ -148,6 +148,9 @@ export const rolesUsing = (name) => Object.entries(ROLE_SKILLS).filter(([, l]) =
 // description rode along on every request. So each job now gets at most MAX_ROUTED skills, ranked by how well the
 // skill's name and description match the job's own words; a skill the user names in the request always comes first.
 export const MAX_ROUTED = 2;
+// The roles whose craft decides how the video looks are offered more: a scene that needs kinetic type, a product UI
+// and a transition should not have to pick two.
+export const ROLE_ROUTED = {builder: 4, director: 4, visual: 3, editor: 4, orchestrator: 3, reviewer: 3};
 const STOP = new Set('the and for with that this from into your you are not but all any can its use using used make made when what who how one two per each them they then than out our has have was were will just like more most some only also very about over under onto off get got via etc video videos clip clips scene scenes shot shots skill skills user users agent agents work job jobs need needs want wants should would could does done'.split(' '));
 const stem = (w) => w.replace(/(ies|es|s|ing|ed)$/, '');
 export const words = (s) => new Set((String(s ?? '').toLowerCase().match(/[a-z][a-z0-9]{2,}/g) ?? []).filter((w) => !STOP.has(w)).map(stem));
@@ -155,17 +158,18 @@ export const words = (s) => new Set((String(s ?? '').toLowerCase().match(/[a-z][
 // English routing words for skills whose descriptions are terse or not in English
 const TAGS = {
   'motion-design': 'title titles headline logo kinetic typography type easing timing transition lower third callout reveal animate',
+  'hyperframes': 'launch promo explainer music data chart vertical 3d character captions overlay look motion gsap html',
+  'hyperframes-cut-the-curve': 'seam transition cut zoom through waterfall rack focus blur handoff entry cascade',
+  'hyperframes-oversized-cursor': 'cursor pointer click ui product demo app walkthrough',
   'bang-motion': 'cinematic promo opener intro bumper kinetic typography explainer trailer launch',
   'anything2explainer': 'explainer science topic chapter chapters narrated voiceover education diagram',
-  'remotion-markup': 'html css layout text effects animation',
-  'remotion-multimedia': 'video audio media frames decode',
   'animated-shorts': 'cartoon story character animated short vertical narrated',
   'openmontage-d3-viz': 'chart graph data visualisation bar line pie stat numbers',
   'stickman-story-shorts': 'stickman stick figure cartoon story short narrated script character 2d 3d animation higgsfield',
   'higgsfield-generate': 'generate image video ai higgsfield kling veo seedance nano banana broll b-roll footage shot keyframe',
 };
-// always offered to a role (they are about this app's own scene format)
-const PINNED = {builder: ['remotion-scenes']};
+// always offered to a role: the app's own scene format (storyforge-scenes) and the motion law every scene follows
+const PINNED = {builder: ['storyforge-scenes', 'motion-design', 'hyperframes-motion-doctrine'], visual: ['motion-design', 'hyperframes-motion-doctrine'], reviewer: ['motion-design']};
 
 export function rankSkills(skills, text, max = MAX_ROUTED) {
   const job = words(text);
@@ -189,7 +193,7 @@ export function skillOptions(disabled = [], {role, capabilities, topic, requires
   let pool = all.filter((s) => (!s.builtin || !allowed || allowed.includes(s.name)) && (!NEEDS[s.name] || requires[NEEDS[s.name]]));
   if (topic !== undefined) {
     const pinned = pool.filter((s) => s.builtin && (PINNED[role] ?? []).includes(s.name));
-    pool = [...pinned, ...rankSkills(pool.filter((s) => !pinned.includes(s)), topic)];
+    pool = [...pinned, ...rankSkills(pool.filter((s) => !pinned.includes(s)), topic, ROLE_ROUTED[role] ?? MAX_ROUTED)];
   }
   const ids = pool.map((s) => s.id);
   if (!ids.length) return {};

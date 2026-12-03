@@ -1,0 +1,33 @@
+<template>
+  <!-- The footage plays inside the letters of a huge word. White type on black, multiplied over the footage:
+       white keeps the picture, black hides it. Needs footage under the scene. -->
+  <style>
+    #root { position: absolute; inset: 0; background: #000; }
+    #footageintype-stage { position: absolute; inset: 0; isolation: isolate; }
+    #footageintype-pic { transform: scale(1.15); }
+    #footageintype-plate { position: absolute; inset: 0; background: #000; mix-blend-mode: multiply; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    .footageintype-line { margin: 0; font-size: 420px; line-height: 0.84; color: #fff; }
+  </style>
+  <div id="root" data-composition-id="FootageInType" data-width="1080" data-height="1920">
+    <div id="footageintype-stage">
+      <div id="footageintype-pic" data-sf-footage="under"></div>
+      <div id="footageintype-plate">
+        <h1 id="footageintype-l1" class="sf-display sf-upper footageintype-line" data-sf-text="line1">Built</h1>
+        <h1 id="footageintype-l2" class="sf-display sf-upper footageintype-line" data-sf-text="line2">Fast</h1>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.fit('.footageintype-line', {width: 0.92});
+      tl.fromTo('#footageintype-l1', {yPercent: 110}, {yPercent: 0, duration: 0.45, ease: 'cut', immediateRender: true}, 0.05);
+      tl.fromTo('#footageintype-l2', {yPercent: -110}, {yPercent: 0, duration: 0.45, ease: 'cut', immediateRender: true}, 0.15);
+      // the letters grow until the footage fills the frame: the scene hands back to the shot under it
+      tl.to('#footageintype-plate', {scale: 16, duration: 0.75, ease: 'power2.in'}, 1.25);
+      tl.to('#footageintype-pic', {scale: 1, duration: 0.75, ease: 'carry'}, 1.25);
+      tl.set({}, {}, 2);
+      sf.done('FootageInType', tl);
+    })();
+  </script>
+</template>

@@ -1,20 +1,27 @@
 // Pure timeline operations. The UI and the agents' editing tools both go through these,
 // so every edit (human or agent) obeys the same rules. All ops return a new project.
 
+import {KEY_PROPS, KEY_EASES, KEY_LIMITS, RAMP_RANGE, shiftKeys, sourceFrames, rampFrom, rampAverage} from './motionkeys.mjs';
+
 export const VISUAL = ['scene', 'video', 'image', 'text', 'captions'];
 export const AUDIO = ['audio'];
 const trackKindFor = (type) => (AUDIO.includes(type) ? 'audio' : 'video');
-const EDITABLE = ['start', 'duration', 'track', 'trimBefore', 'volume', 'opacity', 'scale', 'x', 'y', 'fadeIn', 'fadeOut', 'text', 'fontSize', 'color', 'fontWeight', 'background', 'align', 'muted', 'name', 'brief', 'speed', 'transition', 'fit', 'transitionIn', 'motion', 'motionAmount', 'volumeKeys', 'duck', 'role', 'words', 'captionStyle', 'highlight', 'captionY', 'captionColor', 'captionAccent', 'captionBg', 'captionStroke', 'captionScale', 'src', 'font', 'captionFont', 'alpha', 'matteOf', 'fx', 'textFx'];
+const EDITABLE = ['start', 'duration', 'track', 'trimBefore', 'volume', 'opacity', 'scale', 'x', 'y', 'fadeIn', 'fadeOut', 'text', 'fontSize', 'color', 'fontWeight', 'background', 'align', 'muted', 'name', 'brief', 'speed', 'transition', 'fit', 'transitionIn', 'motion', 'motionAmount', 'volumeKeys', 'duck', 'role', 'words', 'captionStyle', 'highlight', 'captionY', 'captionColor', 'captionAccent', 'captionBg', 'captionStroke', 'captionScale', 'src', 'font', 'captionFont', 'alpha', 'matteOf', 'fx', 'textFx', 'vars', 'keys', 'origin', 'ramp', 'backdrop', 'grade', 'captionGlow', 'captionGlowColor', 'captionFocus', 'glow', 'glowColor', 'focus'];
 
-export const TRANSITIONS = ['crossfade', 'whip', 'whip-up', 'zoom', 'flash', 'blur', 'glitch', 'push', 'light-leak', 'dip', 'slide', 'slide-up', 'panel'];
-// Frame treatments on a clip, timed in frames from the clip start (see template/src/Timeline.tsx).
+// HyperFrames' WebGL shader transitions, blended on the GPU (core/compose.mjs SHADERS)
+export const SHADER_TRANSITIONS = ['domain-warp', 'ridged-burn', 'whip-pan', 'sdf-iris', 'ripple-waves', 'gravitational-lens', 'cinematic-zoom', 'chromatic-split', 'glitch', 'swirl-vortex', 'thermal-distortion', 'flash-through-white', 'cross-warp-morph', 'light-leak'].map((n) => `shader:${n}`);
+export const TRANSITIONS = ['crossfade', 'zoom-through', 'glide', 'glide-up', 'melt', 'whip', 'whip-up', 'zoom', 'flash', 'blur', 'glitch', 'push', 'light-leak', 'dip', 'slide', 'slide-up', 'panel', ...SHADER_TRANSITIONS];
+// Frame treatments on a clip, timed in frames from the clip start (painted by template/kit/timeline-runtime.js).
 // impact: anime impact frames; aura: glow around a subject cut-out; blank: the subject as a flat silhouette.
-export const FX_TYPES = ['impact', 'aura', 'blank'];
-export const IMPACT_STYLES = ['mono', 'invert', 'tint'];
+// impact/aura/blank change the picture; streak and glow are light drawn over any clip (footage or a scene)
+export const FX_TYPES = ['impact', 'aura', 'blank', 'streak', 'glow'];
+// punch: only an eased scale hit (1 → 1+amount → 1), no flash, filter or lines
+export const IMPACT_STYLES = ['mono', 'invert', 'tint', 'punch'];
 export const TEXT_FX = ['3d-chrome', '3d-gold', '3d-candy', '3d-ice', '3d-accent'];
 const HEX = /^#[0-9a-fA-F]{6}$/;
 export const MOTIONS = ['none', 'push-in', 'pull-out', 'drift-left', 'drift-right', 'handheld', 'punch'];
-export const GRADES = ['none', 'clean', 'warm', 'cool', 'teal-orange', 'moody', 'mono', 'vivid'];
+export {GRADES, BACKDROP_STYLES} from './grade.mjs';
+import {GRADES, checkGrade, checkBackdrop} from './grade.mjs';
 
 let seq = 0;
 export const uid = (p) => `${p}${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -61,13 +68,50 @@ function checkFx(clip) {
     for (const f of clip.fx) {
       if (!f || !FX_TYPES.includes(f.type)) fail(`fx type must be one of ${FX_TYPES.join(', ')}`);
       if (!Number.isInteger(f.at) || f.at < 0) fail('fx.at must be a whole frame >= 0 (from the clip start)');
-      const max = f.type === 'impact' ? 8 : 90;
+      const max = f.type === 'impact' ? (f.style === 'punch' ? 20 : 8) : f.type === 'streak' ? 30 : 90;
       if (!Number.isInteger(f.frames) || f.frames < 1 || f.frames > max) fail(`${f.type} fx.frames must be 1-${max}`);
-      if (f.type !== 'impact' && !clip.alpha) fail(`${f.type} works on a subject cut-out clip (alpha); cut the subject out first`);
+      if ((f.type === 'aura' || f.type === 'blank') && !clip.alpha) fail(`${f.type} works on a subject cut-out clip (alpha); cut the subject out first`);
       if (f.style != null && !IMPACT_STYLES.includes(f.style)) fail(`impact style must be one of ${IMPACT_STYLES.join(', ')}`);
       for (const k of ['color', 'fill', 'bg']) if (f[k] != null && !HEX.test(f[k])) fail(`fx.${k} must be a #rrggbb colour`);
+      for (const k of ['x', 'y', 'radius']) if (f[k] != null && !(Number.isFinite(f[k]) && f[k] >= 0 && f[k] <= 8000)) fail(`fx.${k} must be 0-8000 px`);
+      if ((f.type === 'streak' && f.y == null) || (f.type === 'glow' && (f.x == null || f.y == null))) fail(`${f.type} needs its position (${f.type === 'streak' ? 'y' : 'x and y'}) in frame pixels`);
+      if (f.amount != null && !(Number.isFinite(f.amount) && f.amount > 0 && f.amount <= 0.25)) fail('fx.amount must be 0-0.25');
+      if (f.flash != null && typeof f.flash !== 'boolean') fail('fx.flash must be true or false');
       for (const k of ['strength', 'dim', 'shake']) if (f[k] != null && !(Number.isFinite(f[k]) && f[k] >= 0 && f[k] <= 1)) fail(`fx.${k} must be 0-1`);
     }
+  }
+  if (clip.keys != null) {
+    if (!Array.isArray(clip.keys) || clip.keys.length < 1 || clip.keys.length > 40) fail('keys must be a list of 1-40 keyframes');
+    let last = -1;
+    for (const k of clip.keys) {
+      if (!k || !Number.isInteger(k.at) || k.at < 0) fail('Each keyframe needs at: a whole frame >= 0 from the clip start');
+      if (k.at <= last) fail('Keyframes must be in order, one per frame');
+      last = k.at;
+      if (k.ease != null && !KEY_EASES.includes(k.ease)) fail(`Keyframe ease must be one of ${KEY_EASES.join(', ')}`);
+      const named = Object.keys(k).filter((x) => x !== 'at' && x !== 'ease');
+      if (!named.length) fail(`A keyframe sets at least one of ${Object.keys(KEY_PROPS).join(', ')}`);
+      for (const x of named) {
+        if (!(x in KEY_PROPS)) fail(`Keyframes can set ${Object.keys(KEY_PROPS).join(', ')} (not ${x})`);
+        if (!Number.isFinite(k[x]) || k[x] < KEY_LIMITS[x][0] || k[x] > KEY_LIMITS[x][1]) fail(`Keyframe ${x} must be ${KEY_LIMITS[x][0]} to ${KEY_LIMITS[x][1]}`);
+      }
+    }
+  }
+  if (clip.backdrop != null) checkBackdrop(clip.backdrop, clip, fail);
+  if (clip.grade != null) {
+    if (!['video', 'image'].includes(clip.type)) fail('Only footage and pictures take a grade of their own');
+    checkGrade(clip.grade, fail);
+  }
+  if (clip.origin != null && !(Array.isArray(clip.origin) && clip.origin.length === 2 && clip.origin.every((v) => Number.isFinite(v) && v >= 0 && v <= 1))) fail('origin must be [x, y], each 0-1 of the frame (the point scale and rotate turn around)');
+  if (clip.ramp != null) {
+    if (clip.type !== 'video') fail('Only video clips can have a speed ramp');
+    if (!Array.isArray(clip.ramp) || clip.ramp.length < 2 || clip.ramp.length > 24) fail('ramp must be 2-24 points [[frame, rate], ...]');
+    let last = -1;
+    for (const pt of clip.ramp) {
+      if (!Array.isArray(pt) || pt.length !== 2 || !Number.isInteger(pt[0]) || pt[0] <= last) fail('Ramp points are [frame, rate] with whole frames from the clip start, in order');
+      last = pt[0];
+      if (!Number.isFinite(pt[1]) || pt[1] < RAMP_RANGE[0] || pt[1] > RAMP_RANGE[1]) fail(`Ramp rates must be ${RAMP_RANGE[0]} to ${RAMP_RANGE[1]}`);
+    }
+    if (clip.ramp[0][0] !== 0) fail('The first ramp point is at frame 0');
   }
   if (clip.volumeKeys != null && !(Array.isArray(clip.volumeKeys) && clip.volumeKeys.every((k) => Array.isArray(k) && k.length === 2 && k.every(Number.isFinite)))) fail('volumeKeys must be [[frame, gain], ...]');
   if (clip.type === 'captions' && !(Array.isArray(clip.words) && clip.words.every((w) => typeof w.text === 'string' && Number.isFinite(w.start) && Number.isFinite(w.end)))) fail('captions need words: [{text, start, end}] in frames from the clip start');
@@ -94,7 +138,10 @@ export function setCanvas(p, {width, height, fps} = {}) {
 // The finish applied over the whole picture: colour grade on footage, film grain, vignette.
 export function setLook(p, look = {}) {
   const n = {...(p.look ?? {}), ...look};
-  if (n.grade && !GRADES.includes(n.grade)) fail(`grade must be one of ${GRADES.join(', ')}`);
+  // null clears a slider or a split-toning colour
+  for (const k of Object.keys(n)) if (n[k] === null) delete n[k];
+  checkGrade(n, fail);
+  if (n.subject != null && !['same', 'natural'].includes(n.subject)) fail('subject must be same (the speaker takes the grade too) or natural (cut-out speakers keep their real colour)');
   for (const k of ['grain', 'vignette', 'contrast', 'saturation']) if (n[k] !== undefined) n[k] = Math.max(0, Math.min(k === 'contrast' || k === 'saturation' ? 2 : 1, Number(n[k]) || 0));
   return {...p, look: n};
 }
@@ -143,7 +190,7 @@ export function addTrack(p, kind, {top = true} = {}) {
 // Places the clip on the requested track, or the first free track of the right kind, or a new track.
 export function addClip(p, input) {
   let n = clone(p);
-  const clip = {id: uid('c'), opacity: 1, scale: 1, x: 0, y: 0, ...input};
+  const clip = settle({id: uid('c'), opacity: 1, scale: 1, x: 0, y: 0, ...input});
   if (!clip.type) fail('Clip needs a type');
   const kind = trackKindFor(clip.type);
   const candidates = clip.track ? [clip.track] : n.tracks.filter((t) => t.kind === kind).reverse().map((t) => t.id);
@@ -175,13 +222,24 @@ export function detachAudio(p, id) {
   return {project: updateClip(added.project, id, {volume: 0}), clip: added.clip};
 }
 
+// Keeps a clip's derived fields true after a change: a ramped clip's speed is its ramp's average (so its source
+// length is known everywhere), a plain speed change or an emptied list removes the ramp or keys.
+function settle(clip, patch = {}) {
+  const c = {...clip};
+  if (patch.speed !== undefined && patch.ramp === undefined) delete c.ramp;
+  for (const k of ['keys', 'ramp', 'origin']) if (c[k] == null || (Array.isArray(c[k]) && !c[k].length)) delete c[k];
+  for (const k of ['backdrop', 'grade']) if (c[k] == null || (k === 'grade' && !Object.keys(c[k]).length)) delete c[k];
+  if (c.ramp) c.speed = rampAverage(c.ramp, c.duration);
+  return c;
+}
+
 export function updateClip(p, id, patch) {
   const n = clone(p);
   const i = n.clips.findIndex((c) => c.id === id);
   if (i < 0) fail(`No clip ${id}`);
   const bad = Object.keys(patch).filter((k) => !EDITABLE.includes(k));
   if (bad.length) fail(`Cannot edit ${bad.join(', ')}`);
-  const next = {...n.clips[i], ...patch};
+  const next = settle({...n.clips[i], ...patch}, patch);
   check(n, next);
   n.clips[i] = next;
   return n;
@@ -204,12 +262,19 @@ export function trimClip(p, id, {start, end: newEnd}) {
     patch.start = start;
     patch.duration = c.duration - delta;
     if (c.fx) patch.fx = shiftFx(c.fx, delta, patch.duration);
+    if (c.keys) patch.keys = shiftKeys(c.keys, delta, patch.duration) ?? [];
+    if (c.ramp) patch.ramp = rampFrom(c, delta, patch.duration);
     if (c.type === 'video' || c.type === 'audio') {
-      patch.trimBefore = (c.trimBefore ?? 0) + delta * (c.speed ?? 1);
+      patch.trimBefore = Math.round((c.trimBefore ?? 0) + sourceFrames(c, delta));
       if (patch.trimBefore < 0) fail('Cannot extend before the start of the source media');
     }
   }
-  if (newEnd !== undefined) patch.duration = newEnd - (patch.start ?? c.start);
+  if (newEnd !== undefined) {
+    patch.duration = newEnd - (patch.start ?? c.start);
+    const from = patch.start !== undefined ? patch.start - c.start : 0;
+    if (c.keys && patch.duration > 0) patch.keys = shiftKeys(c.keys, from, patch.duration) ?? [];
+    if (c.ramp && patch.duration > 0) patch.ramp = rampFrom(c, from, patch.duration);
+  }
   return updateClip(p, id, patch);
 }
 
@@ -217,9 +282,11 @@ export function splitClip(p, id, frame) {
   const c = getClip(p, id);
   if (frame <= c.start || frame >= end(c)) fail('Split point must be inside the clip');
   const n = clone(p);
-  const left = {...c, duration: frame - c.start, ...(c.fx && {fx: shiftFx(c.fx, 0, frame - c.start)})};
-  const right = {...c, id: uid('c'), start: frame, duration: end(c) - frame, ...(c.fx && {fx: shiftFx(c.fx, frame - c.start, end(c) - frame)})};
-  if (c.type === 'video' || c.type === 'audio') right.trimBefore = (c.trimBefore ?? 0) + left.duration * (c.speed ?? 1);
+  const cut = frame - c.start, rest = end(c) - frame;
+  const half = (from, duration, extra) => settle({...c, ...extra, duration, ...(c.fx && {fx: shiftFx(c.fx, from, duration)}), ...(c.keys && {keys: shiftKeys(c.keys, from, duration)}), ...(c.ramp && {ramp: rampFrom(c, from, duration)})});
+  const left = half(0, cut, {});
+  const right = half(cut, rest, {id: uid('c'), start: frame});
+  if (c.type === 'video' || c.type === 'audio') right.trimBefore = Math.round((c.trimBefore ?? 0) + sourceFrames(c, cut));
   n.clips = n.clips.flatMap((x) => (x.id === id ? [left, right] : [x]));
   return {project: n, ids: [left.id, right.id]};
 }
@@ -283,8 +350,8 @@ export const describe = (p) =>
     tracks: p.tracks.map((t) => ({id: t.id, kind: t.kind, name: t.name, ...(t.muted && {muted: true}), ...(t.hidden && {hidden: true})})),
     clips: [...p.clips]
       .sort((a, b) => a.start - b.start)
-      .map(({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale, name, brief, fit, speed, transitionIn, motion, role, duck, words, captionStyle, fx, textFx, matteOf}) =>
-        Object.fromEntries(Object.entries({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale: scale === 1 ? undefined : scale, name, brief, fit, speed, transitionIn, motion, role, duck, captionStyle, words: words ? `${words.length} words` : undefined, fx, textFx, matteOf}).filter(([, v]) => v !== undefined))),
+      .map(({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale, name, brief, fit, speed, transitionIn, motion, role, duck, words, captionStyle, fx, textFx, matteOf, keys, origin, ramp}) =>
+        Object.fromEntries(Object.entries({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale: scale === 1 ? undefined : scale, name, brief, fit, speed, transitionIn, motion, role, duck, captionStyle, words: words ? `${words.length} words` : undefined, fx, textFx, matteOf, keys, origin, ramp}).filter(([, v]) => v !== undefined))),
     ...(p.characters?.length && {characters: p.characters}),
   });
 
@@ -379,11 +446,12 @@ export function shiftAfter(p, track, frame, by) {
 
 // "Text behind the subject": the original clip stays as the background, a Behind track above it takes the text,
 // and a Subject track above that takes the cut-out (same timing and framing, linked by matteOf).
-// matte = {src, sourceDuration}; text = optional {text, start, duration, font, fontSize, color, align, y}.
+// matte = {src, sourceDuration}; text = optional {text, start, duration, font, fontSize, fontWeight, color, align, x, y}.
 export function behindSubject(p, clipId, matte, text) {
   let n = clone(p);
   const c = n.clips.find((x) => x.id === clipId) ?? fail(`No clip ${clipId}`);
   if (c.type !== 'video') fail('Text behind the subject needs a video clip');
+  if (c.ramp) fail('A speed-ramped clip cannot have its subject cut out; remove the ramp or cut the subject out first on a plain-speed clip');
   // an earlier cut-out of this clip is replaced, and its earlier text too when new text is given
   n.clips = n.clips.filter((x) => x.matteOf !== clipId && !(text?.text && x.behindOf === clipId));
   const at = n.tracks.findIndex((t) => t.id === c.track);
@@ -396,7 +464,7 @@ export function behindSubject(p, clipId, matte, text) {
   if (!subject || n.tracks.findIndex((t) => t.id === subject.id) > bi) (subject = mk('Subject')), n.tracks.splice(bi, 0, subject);
   const cut = {id: uid('c'), type: 'video', name: `${c.name ?? 'Clip'} · subject`, track: subject.id, src: matte.src, start: c.start, duration: c.duration, trimBefore: 0,
     sourceDuration: matte.sourceDuration, volume: 0, alpha: true, matteOf: clipId, matteKey: matteKeyOf(c),
-    opacity: c.opacity ?? 1, scale: c.scale ?? 1, x: c.x ?? 0, y: c.y ?? 0, ...(c.fit && {fit: c.fit}), ...(c.motion && {motion: c.motion, motionAmount: c.motionAmount})};
+    opacity: c.opacity ?? 1, scale: c.scale ?? 1, x: c.x ?? 0, y: c.y ?? 0, ...(c.fit && {fit: c.fit}), ...(c.motion && {motion: c.motion, motionAmount: c.motionAmount}), ...(c.keys && {keys: c.keys}), ...(c.origin && {origin: c.origin})};
   check(n, cut);
   n.clips.push(cut);
   let textClip = null;
@@ -405,13 +473,14 @@ export function behindSubject(p, clipId, matte, text) {
     // by default the words sit just above the head with their lower third tucked behind it (needs the matte's head line)
     const auto = matte.top != null && text.y === undefined && (text.align ?? 'top') === 'top' ? Math.max(0, Math.round(matte.top * n.height - 0.62 * fs - 0.06 * n.height)) : 0;
     textClip = {id: uid('c'), type: 'text', name: 'Behind text', behindOf: clipId, track: behind.id, start: text.start ?? c.start, duration: text.duration ?? c.duration, text: text.text,
-      fontSize: fs, fontWeight: 900, color: text.color ?? '#ffffff', align: text.align ?? 'top', font: text.font ?? 'Anton', opacity: 1, scale: 1, x: 0, y: text.y ?? auto};
+      fontSize: fs, fontWeight: text.fontWeight ?? 900, color: text.color ?? '#ffffff', align: text.align ?? 'top', font: text.font ?? 'Anton', opacity: 1, scale: 1, x: text.x ?? 0, y: text.y ?? auto,
+      ...(text.fadeIn && {fadeIn: text.fadeIn}), ...(text.fadeOut && {fadeOut: text.fadeOut}), ...(text.transition && {transition: text.transition})};
     check(n, textClip);
     n.clips.push(textClip);
   }
   return {project: n, subject: cut, text: textClip};
 }
-export const matteKeyOf = (c) => `${c.src}|${c.trimBefore ?? 0}|${c.duration}|${c.speed ?? 1}`;
+export const matteKeyOf = (c) => `${c.src}|${c.trimBefore ?? 0}|${c.duration}|${c.speed ?? 1}${c.ramp ? `|${JSON.stringify(c.ramp)}` : ''}`;
 
 // After any edit: a cut-out follows its original clip (position, framing); if the original's cut changed or it
 // was deleted, the cut-out no longer matches and is removed.
@@ -423,8 +492,8 @@ export function syncMattes(p) {
     if (!m.matteOf) { clips.push(m); continue; }
     const o = p.clips.find((x) => x.id === m.matteOf);
     if (!o || matteKeyOf(o) !== m.matteKey) { changed = true; continue; }
-    const follow = {start: o.start, x: o.x ?? 0, y: o.y ?? 0, scale: o.scale ?? 1, opacity: o.opacity ?? 1, fit: o.fit, motion: o.motion, motionAmount: o.motionAmount};
-    if (Object.entries(follow).some(([k, v]) => m[k] !== v)) (changed = true), clips.push({...m, ...follow});
+    const follow = {start: o.start, x: o.x ?? 0, y: o.y ?? 0, scale: o.scale ?? 1, opacity: o.opacity ?? 1, fit: o.fit, motion: o.motion, motionAmount: o.motionAmount, keys: o.keys, origin: o.origin};
+    if (Object.entries(follow).some(([k, v]) => JSON.stringify(m[k]) !== JSON.stringify(v))) (changed = true), clips.push({...m, ...follow});
     else clips.push(m);
   }
   if (!changed) return p;

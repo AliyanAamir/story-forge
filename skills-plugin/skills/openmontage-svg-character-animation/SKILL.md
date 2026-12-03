@@ -4,6 +4,9 @@ description: Animate SVG character rigs with GSAP, CSS transforms, Remotion fram
 license: MIT
 ---
 
+**In Storyforge.** Use the GSAP pattern: rigs go in a scene (`scenes/<Name>.html`) on the scene's paused
+timeline (`sf.timeline()` … `sf.done`). The Remotion pattern below does not apply here.
+
 # SVG Character Animation
 
 Use this skill when animating character rigs made from SVG parts.

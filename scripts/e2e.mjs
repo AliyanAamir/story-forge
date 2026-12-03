@@ -18,7 +18,7 @@ studio.on('agent', (a) => {
 // 6s of test footage with audio
 const clip = path.join(projectsRoot, `${name}-footage.mp4`);
 execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=6', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', clip]);
-const [footageId] = await studio.importMedia([clip], {place: true, at: 0});
+const {clips: [footageId]} = await studio.importMedia([clip], {place: true, at: 0});
 fs.rmSync(clip);
 assert.ok(footageId, 'footage placed');
 
@@ -29,7 +29,7 @@ const footage = p.clips.find((c) => c.id === footageId);
 assert.equal(footage.trimBefore, 30, 'editor trimmed 1s off the start');
 assert.ok(p.clips.some((c) => c.type === 'text'), 'editor added a text clip');
 assert.ok(p.clips.some((c) => c.type === 'scene' && c.scene === 'LowerThird'), 'editor requested the motion graphic');
-assert.ok(fs.existsSync(path.join(dir, 'scenes/LowerThird.tsx')), 'builder wrote LowerThird');
+assert.ok(fs.existsSync(path.join(dir, 'scenes/LowerThird.html')), 'builder wrote LowerThird');
 
 console.log('\n== Director (Fable) plan -> Builders (Opus) -> Reviewer (Fable)');
 const plan = await studio.plan({brief: 'A 4 second ending: two shots, a big "Thanks for watching" kinetic title and a minimal logo end card.', directions: [{title: 'Elegant serif title card', prompt: 'Slow elegant serif reveal on warm cream background.'}]});
@@ -37,7 +37,7 @@ console.log(JSON.stringify(plan, null, 1).slice(0, 800));
 assert.ok(plan.shots.length >= 1 && plan.style, 'director returned a plan');
 await studio.build({plan});
 p = studio.project;
-for (const s of plan.shots) assert.ok(fs.existsSync(path.join(dir, `scenes/${s.name}.tsx`)), `built ${s.name}`);
+for (const s of plan.shots) assert.ok(fs.existsSync(path.join(dir, `scenes/${s.name}.html`)), `built ${s.name}`);
 
 console.log('\n== Export');
 const out = await studio.export((x) => process.stdout.write(`\rrender ${(x * 100) | 0}%`));

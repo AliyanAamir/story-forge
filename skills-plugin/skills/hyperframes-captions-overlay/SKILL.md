@@ -5,6 +5,19 @@ metadata:
   internal: true
 ---
 
+**In Storyforge.** Captions are a timeline clip (`add_captions`: word-timed, styled pop / karaoke / boxed /
+minimal / stack, placed with `captionY`), composited by the app on top of every scene. The doctrine still holds:
+captions are an overlay, never a band you shift content up to avoid. Scenes keep their key content out of the
+caption zone the style puts captions in; overlays don't stack on top of captions.
+
+| The skill says | In Storyforge |
+| --- | --- |
+| the master timeline / `index.html` / `window.__timelines["main"]` | written by the app from the timeline; never edit it. A seam is the cut between two clips: put the exit tween at the end of the outgoing scene and the entry tween at the start of the incoming one, or ask the editor for a timeline transition |
+| `compositions/<name>.html` | `scenes/<Name>.html` (`storyforge-scenes`) |
+| `assets/<file>` | `public/media/<file>`; fonts are installed |
+| `window.__timelines["<id>"] = tl` | `sf.done('<Name>', tl)` |
+| `npx hyperframes …` (lint, check, snapshot, render) | the app checks scenes; `preview_scene` shows frames; the user exports |
+
 # Captions Overlay Doctrine
 
 > **Overlay doctrine — supplements the upstream `/hyperframes` skill's `references/captions.md`. Applies ON TOP of it; do not expect it folded into the upstream skill.**

@@ -3,3 +3,6 @@ dist
 release
 release.noindex
 .DS_Store
+
+# headless Chrome for HyperFrames renders (scripts/fetch-chrome.mjs)
+vendor/

@@ -1,0 +1,21 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #stat-value { font-size: 260px; line-height: 1; }
+    #stat-label { font-size: 48px; margin-top: 10px; }
+  </style>
+  <div id="root" data-composition-id="Stat" data-width="1080" data-height="1920">
+    <div class="sf-place sf-place-upper">
+      <div id="stat-value" class="sf-display sf-accent">0</div>
+      <p id="stat-label" class="sf-sans" data-sf-text="label">faster checkout</p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.counter(tl, '#stat-value', {from: 0, to: 3.2, decimals: 1, suffix: 'x', at: 0.2, dur: 1.1});
+      sf.reveal(tl, '#stat-label', {at: 0.5, preset: 'rise'});
+      sf.done('Stat', tl);
+    })();
+  </script>
+</template>

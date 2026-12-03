@@ -1,14 +1,26 @@
 {
-  "version": 1,
+  "version": 2,
   "title": "Untitled",
   "fps": 30,
   "width": 1920,
   "height": 1080,
   "style": "",
   "tracks": [
-    {"id": "v2", "kind": "video", "name": "V2"},
-    {"id": "v1", "kind": "video", "name": "V1"},
-    {"id": "a1", "kind": "audio", "name": "A1"}
+    {
+      "id": "v2",
+      "kind": "video",
+      "name": "V2"
+    },
+    {
+      "id": "v1",
+      "kind": "video",
+      "name": "V1"
+    },
+    {
+      "id": "a1",
+      "kind": "audio",
+      "name": "A1"
+    }
   ],
   "clips": []
 }

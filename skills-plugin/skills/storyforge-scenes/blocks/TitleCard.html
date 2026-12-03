@@ -1,0 +1,26 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #titlecard-kicker { font-size: 40px; letter-spacing: 0.02em; }
+    #titlecard-title { font-size: 150px; margin: 18px 0; }
+    #titlecard-sub { font-size: 48px; }
+  </style>
+  <div id="root" data-composition-id="TitleCard" data-width="1080" data-height="1920">
+    <div class="sf-bg-solid"></div>
+    <div class="sf-place sf-place-center">
+      <p id="titlecard-kicker" class="sf-mono sf-accent" data-sf-text="kicker">CHAPTER 02</p>
+      <h1 id="titlecard-title" class="sf-display" data-sf-text="title">The fix</h1>
+      <p id="titlecard-sub" class="sf-sans sf-muted" data-sf-text="sub">What changed in a week</p>
+    </div>
+    <div class="sf-grain"></div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.reveal(tl, '#titlecard-kicker', {at: 0.1, preset: 'fade'});
+      sf.kinetic(tl, '#titlecard-title', {at: 0.25, by: 'char', preset: 'mask'});
+      sf.reveal(tl, '#titlecard-sub', {at: 0.8, preset: 'rise'});
+      sf.done('TitleCard', tl);
+    })();
+  </script>
+</template>

@@ -1,0 +1,39 @@
+<template>
+  <!-- Motion objects beside the speaker: a notification lands, then a stat card with a number that counts and a
+       switch that flips. Transparent: sits over footage, on the side the speaker is not on (here the upper part). -->
+  <style>
+    #root { position: absolute; inset: 0; }
+    #objectcards-banner { position: absolute; left: 6%; top: 7%; width: 74%; font-size: 44px; }
+    #objectcards-stat { position: absolute; right: 6%; top: 17.5%; width: 58%; }
+  </style>
+  <div id="root" data-composition-id="ObjectCards" data-width="1080" data-height="1920">
+    <div id="objectcards-banner" class="sf-o sf-o-banner objectcards-o" data-tilt="-3">
+      <span class="sf-o-icon accent" data-sf-icon="zap"></span>
+      <div class="sf-o-col sf-o-grow">
+        <p class="sf-o-title" data-sf-text="title">Deploy finished</p>
+        <p class="sf-o-text" data-sf-text="line">All 212 checks passed</p>
+      </div>
+      <p class="sf-o-label">now</p>
+    </div>
+    <div id="objectcards-stat" class="sf-o sf-o-card dark objectcards-o" data-tilt="2.5">
+      <div class="sf-o-row"><p class="sf-o-label sf-o-grow" data-sf-text="label">Time to ship</p><span class="sf-o-tag up" data-sf-text="trend">-83%</span></div>
+      <p class="sf-o-big"><span id="objectcards-num">7</span><span style="font-size:.45em;letter-spacing:0"> days</span></p>
+      <div class="sf-o-meter" style="margin-top:.5em"><i id="objectcards-fill"></i></div>
+      <div class="sf-o-rule"></div>
+      <div class="sf-o-row"><p class="sf-o-text sf-o-grow" data-sf-text="switch">Auto review</p><span id="objectcards-sw" class="sf-o-toggle"></span></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.icons();
+      sf.place(tl, '#objectcards-banner', {at: 0.05, from: 'top', out: 2.7});
+      sf.place(tl, '#objectcards-stat', {at: 0.35, from: 'right', out: 2.75});
+      sf.counter(tl, '#objectcards-num', {at: 0.5, from: 42, to: 7, dur: 0.9});
+      sf.progress(tl, '#objectcards-fill', {at: 0.5, value: 0.17, dur: 0.9});
+      sf.toggle(tl, '#objectcards-sw', {at: 1.5});
+      tl.set({}, {}, 3);
+      sf.done('ObjectCards', tl);
+    })();
+  </script>
+</template>
