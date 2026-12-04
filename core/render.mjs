@@ -128,17 +128,37 @@ export async function renderProject(dir, project, {onProgress = () => {}, signal
 }
 
 // One frame of the timeline as a full-size PNG.
-async function frameToPng(dir, project, entry, frame, file) {
+// A single frame that never arrives (a scene that never settles, media that never loads) used to hold its caller,
+// and the agent waiting on it, for ever: every frame has a time limit and can be stopped.
+export const FRAME_TIMEOUT = 150000;
+async function frameToPng(dir, project, entry, frame, file, {signal, timeout = FRAME_TIMEOUT} = {}) {
+  if (signal?.aborted) throw new Error('Stopped');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-still-'));
+  const stop = new AbortController();
+  const onAbort = () => stop.abort();
+  signal?.addEventListener('abort', onAbort, {once: true});
+  let late = false, timer;
   try {
     const t = frame / project.fps;
-    await execute(dir, {fps: project.fps, quality: 'high', format: 'png-sequence', entryFile: entry, range: {startSeconds: t, endSeconds: t + 1 / project.fps}}, work);
+    const run = execute(dir, {fps: project.fps, quality: 'high', format: 'png-sequence', entryFile: entry, range: {startSeconds: t, endSeconds: t + 1 / project.fps}}, work, {signal: stop.signal});
+    run.catch(() => {});
+    // the race ends the wait even when the renderer does not honour the cancel
+    await Promise.race([run, new Promise((_, rej) => {
+      timer = setTimeout(() => { late = true; stop.abort(); rej(new Error(`Frame ${frame} took more than ${Math.round(timeout / 1000)} s to render and was given up`)); }, timeout);
+      stop.signal.addEventListener('abort', () => !late && rej(new Error('Stopped')), {once: true});
+    })]);
     const png = fs.readdirSync(work).filter((f) => f.endsWith('.png')).sort()[0];
     if (!png) throw new Error(`No frame rendered at ${frame}`);
     fs.mkdirSync(path.dirname(file), {recursive: true});
     fs.copyFileSync(path.join(work, png), file);
     return file;
+  } catch (e) {
+    if (late) throw new Error(`Frame ${frame} took more than ${Math.round(timeout / 1000)} s to render and was given up`);
+    if (signal?.aborted) throw new Error('Stopped');
+    throw e;
   } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
     fs.rmSync(work, {recursive: true, force: true});
   }
 }
@@ -146,7 +166,7 @@ const clampFrame = (project, f) => Math.max(0, Math.min(Math.round(f), Math.max(
 const toImage = async (png, out, width, jpeg) => ffmpeg(['-i', png, ...(width ? ['-vf', `scale=${Math.round(width / 2) * 2}:-2:flags=lanczos`] : []), ...(jpeg ? ['-q:v', '4'] : []), out]);
 
 // Frames for the reviewer: start, middle and end of each clip, written to .cache/frames/<Scene>-<n>.png
-export async function renderClipFrames(dir, project, clips) {
+export async function renderClipFrames(dir, project, clips, opts = {}) {
   const {entry} = prepare(dir, project);
   const outDir = path.join(dir, '.cache', 'frames');
   fs.mkdirSync(outDir, {recursive: true});
@@ -154,7 +174,7 @@ export async function renderClipFrames(dir, project, clips) {
     const frames = [c.start + 5, c.start + Math.floor(c.duration / 2), c.start + c.duration - 3].map((f) => Math.min(Math.max(f, c.start), c.start + c.duration - 1));
     for (const [i, frame] of frames.entries()) {
       const tmp = path.join(outDir, `.${c.scene}-${i + 1}.full.png`);
-      await frameToPng(dir, project, entry, frame, tmp);
+      await frameToPng(dir, project, entry, frame, tmp, opts);
       await toImage(tmp, path.join(outDir, `${c.scene}-${i + 1}.png`), project.width / 2);
       fs.rmSync(tmp, {force: true});
     }
@@ -162,7 +182,7 @@ export async function renderClipFrames(dir, project, clips) {
 }
 
 // Stills at given timeline frames for agents that check their own cut: small JPEGs.
-export async function renderStills(dir, project, frames, {width = 360, sub = 'watch'} = {}) {
+export async function renderStills(dir, project, frames, {width = 360, sub = 'watch', signal} = {}) {
   const {entry} = prepare(dir, project);
   // each caller gets its own folder: parallel builders and the editor must not wipe each other's frames
   const outDir = path.join(dir, '.cache', sub.replace(/[^\w-]/g, '_'));
@@ -172,7 +192,7 @@ export async function renderStills(dir, project, frames, {width = 360, sub = 'wa
   for (const frame of frames) {
     const file = path.join(outDir, `f${String(frame).padStart(6, '0')}.jpeg`);
     const tmp = path.join(outDir, `.f${frame}.png`);
-    await frameToPng(dir, project, entry, clampFrame(project, frame), tmp);
+    await frameToPng(dir, project, entry, clampFrame(project, frame), tmp, {signal});
     await toImage(tmp, file, Math.min(project.width, width), true);
     fs.rmSync(tmp, {force: true});
     out.push({frame, file});

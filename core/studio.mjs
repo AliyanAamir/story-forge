@@ -103,6 +103,14 @@ const legacyJob = (a) => {
   return undefined;
 };
 
+// A wait that always ends: when the work is done, when the time is up, or when it is stopped.
+export const within = (promise, ms, signal) => new Promise((res, rej) => {
+  if (signal?.aborted) return rej(new Error('Stopped'));
+  const t = setTimeout(() => rej(new Error(`it took more than ${Math.round(ms / 60000)} min`)), ms);
+  signal?.addEventListener('abort', () => (clearTimeout(t), rej(new Error('Stopped'))), {once: true});
+  Promise.resolve(promise).then((v) => (clearTimeout(t), res(v)), (e) => (clearTimeout(t), rej(e)));
+});
+
 export class Studio extends EventEmitter {
   constructor(dir, auth) {
     super();
@@ -1284,12 +1292,18 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     if (!built.length) return;
     const agent = this.spawn('reviewer', 'Reviewer');
     this.retryable(agent, () => this.review(shots, style).then(() => P.commit(this.dir, 'Retry: review')), {kind: 'review', args: {shots, style}});
+    // stopping the Reviewer (or everything) also ends the work it is waiting on, so nothing upstream keeps waiting
+    const stop = new AbortController(), all = this.abort.signal;
+    const watch = setInterval(() => (agent.stopped || agent.status !== 'running' || all.aborted) && stop.abort(), 500);
+    watch.unref?.();
     try {
       this.update(agent, {type: 'text', text: 'Rendering frames to inspect…'});
       P.syncScenes(this.dir);
       const clips = built.map((s) => this.project.clips.find((c) => c.id === s.clipId)).filter(Boolean);
-      await this.sceneFootage().catch(() => {});
-      await renderClipFrames(this.dir, this.project, clips);
+      // footage layers are a nicety for the frames: never wait on them for long
+      await within(this.sceneFootage().catch(() => {}), 4 * 60 * 1000, stop.signal).catch(() => this.update(agent, {type: 'text', text: 'The subject layers are not ready; reviewing without them.'}));
+      if (stop.signal.aborted) throw new Error('Stopped');
+      await within(renderClipFrames(this.dir, this.project, clips, {signal: stop.signal}), Math.max(4, clips.length * 3) * 60 * 1000, stop.signal);
       const r = await this.drive(agent, reviewer({...this.common(agent, style), model: agent.model, rules: this.rules[agent.role], style, shots: built}), (e) => {
         const hit = built.find((s) => e.file.includes(s.name));
         if (hit) this.update(agent, {type: 'focus', clipId: hit.clipId});
@@ -1299,8 +1313,11 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         const shot = built.find((s) => s.name === f.name);
         return shot && this.buildScene(shot, style, `Reviewer found problems. Fix them:\n${f.fix}`);
       });
-    } catch {
-      // review is best-effort: a failed review must not lose the built scenes
+    } catch (err) {
+      // review is best-effort: a failed review must not lose the built scenes, and it must always end
+      if (agent.status === 'running') this.update(agent, {type: 'error', text: agent.stopped || all.aborted ? 'Stopped' : `The review could not run: ${err.message}. The scenes are kept as built.`});
+    } finally {
+      clearInterval(watch);
     }
   }
 

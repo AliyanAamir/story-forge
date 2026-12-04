@@ -625,7 +625,7 @@ const handlers = {
     return agentJob(`${m === 'continue' ? 'Continue' : 'Run again'}: ${a?.name ?? 'agent'}`, () => s.retry(String(id), {mode: m})).finally(() => s.unqueue(String(id)));
   },
   'agent:answer': ({id, text} = {}) => need().answer(String(id), text),
-  'agent:message': ({agentId, text} = {}) => need().message(String(agentId), text),
+  'agent:message': ({agentId, text} = {}) => (need().message(String(agentId), text), true),
   'agent:log': (id) => need().agentLog(String(id)),
   'agents:clear': () => need().clearFinished(),
   'agents:remove': (id) => need().removeAgent(String(id)),

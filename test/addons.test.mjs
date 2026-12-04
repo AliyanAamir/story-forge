@@ -53,3 +53,13 @@ test('an add-on closes its gap, is found by a brief, and reaches the Builder onl
   AD.removeAddon(name);
   assert.equal(AD.readAddons().length, 0);
 });
+
+test('a guarded wait ends on time, on stop and on success', async () => {
+  const {within} = await import('../core/studio.mjs');
+  assert.equal(await within(Promise.resolve(7), 1000), 7);
+  await assert.rejects(within(new Promise(() => {}), 60), /more than/);
+  const c = new AbortController();
+  setTimeout(() => c.abort(), 30);
+  await assert.rejects(within(new Promise(() => {}), 60000, c.signal), /Stopped/);
+  await assert.rejects(within(Promise.reject(new Error('boom')), 1000), /boom/);
+});
