@@ -192,6 +192,18 @@ export async function importMedia(dir, file) {
   return {src: `media/${name}`, type: info.isImage ? 'image' : info.hasVideo ? 'video' : 'audio', ...info, thumb: fs.existsSync(thumb) ? thumb : null};
 }
 
+// Real slow motion: a stretch of a video slowed to `rate` with the in-between frames blended from their neighbours
+// (not repeated; best = synthesised from motion, minutes per second of footage), written next to the source as its own clip at the project frame rate. No sound.
+export async function slowMotion(dir, src, {from = 0, seconds, rate = 0.4, fps = 30, name, best = false}) {
+  const out = `media/${name}.mp4`;
+  const file = path.join(dir, 'public', out);
+  await ff('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-ss', String(from), '-t', String(seconds), '-i', path.join(dir, 'public', src), '-an',
+    '-vf', `setpts=${(1 / rate).toFixed(4)}*PTS,minterpolate=fps=${fps}:${best ? 'mi_mode=mci:mc_mode=obmc:me_mode=bilat:me=epzs:search_param=16:scd=none' : 'mi_mode=blend:scd=none'}`,
+    '-c:v', 'libx264', '-crf', '16', '-pix_fmt', 'yuv420p', '-g', '15', file], {maxBuffer: 1 << 26});
+  const info = await probe(file);
+  return {src: out, type: 'video', duration: info.duration, width: info.width, height: info.height, hasVideo: true, hasAudio: false, thumb: null};
+}
+
 // Still frames from a video in public/media, written as PNGs next to it. Frame numbers use the source's own rate.
 export async function extractFrames(dir, src, {frames = [], seconds = [], width, height, fit = 'cover', prefix = 'frame', duration = Infinity}) {
   const file = path.join(dir, 'public', src);

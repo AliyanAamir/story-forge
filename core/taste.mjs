@@ -13,6 +13,7 @@ import {transcribe} from './transcribe.mjs';
 import {runAgent, MODELS} from './agent.mjs';
 import {FONT_GUIDE} from './fonts.mjs';
 import {toJpeg, IMAGE_EXT} from './images.mjs';
+import {TRANSITIONS} from './timeline.mjs';
 
 export const tasteDir = () => path.join(P.projectsRoot, 'library', 'taste');
 const cardsDir = () => path.join(tasteDir(), 'cards');
@@ -191,7 +192,9 @@ export async function studyReel({url, file, tier = null, note, auth, model = MOD
     fs.copyFileSync(mid, path.join(thumbsDir(), `${id}.jpg`));
     say('Saving the screenshots at each beat');
     const frames = await saveFrames(src, id, frameMoments(o, measured));
-    return saveCard({id, url: url ?? null, file: file ? path.basename(file) : null, addedAt: Date.now(), tier: tier ?? null, note: note ?? null, creator: meta.post?.uploader ?? null, ...o, measured, frames, script: script.slice(0, 80)});
+    // the craft pass must not cost the card: a reel whose moves could not be read still gets its story
+    const craft = await studyCraft({video: src, id, card: o, meta, measured, script, auth, model, say, abortController, drive}).catch((err) => (say(`The craft pass failed: ${String(err.message).slice(0, 120)}`), null));
+    return saveCard({id, url: url ?? null, file: file ? path.basename(file) : null, addedAt: Date.now(), tier: tier ?? null, note: note ?? null, creator: meta.post?.uploader ?? null, ...o, ...(craft ?? {}), measured, frames, script: script.slice(0, 80)});
   } finally {
     if (!file) P.dropReference(work, src);
     fs.rmSync(pub, {force: true});
@@ -276,6 +279,156 @@ export async function ingest(urls, {tier, note, auth, model, onEvent = () => {},
   return {studied: done, skipped: urls.length - todo.length, failed: Object.values(failed)};
 }
 
+// ---- the craft pass: every move in the reel, at the level a builder can copy ----
+// The story card says what the reel is. This pass says how it is made, move by move: each transition, each piece of
+// type and how it behaves, each effect on the person or the picture, each object and infographic, each camera move.
+// It reads strips (six frames across a fraction of a second, side by side), because a move only shows over time.
+// Every move is matched to what the studio can already build, or marked as a gap: the list of gaps across the base
+// is what the studio still has to learn.
+export const MOVE_KINDS = ['transition', 'type', 'text-effect', 'caption', 'subject-effect', 'picture-effect', 'camera', 'object', 'infographic', 'media-play', 'layout', 'background', 'color', 'sound-sync'];
+export const CAPABILITIES = `What the studio can build today (name these exactly in "build"):
+- Transitions between clips: ${TRANSITIONS.filter((t) => !t.startsWith('shader:')).join(', ')}; shader transitions: ${TRANSITIONS.filter((t) => t.startsWith('shader:')).map((t) => t.slice(7)).join(', ')}; a designed one-off transition scene (block ShapeTransition: iris, tear, shape wipe, card flip built from the two real pictures).
+- The person (a cut-out of the speaker made on demand): type or a 3D word behind them (text behind subject, block Word3D), words orbiting them (SubjectRing), a glowing outline with rays (main_character_aura), the speaker as a silhouette of pure glowing light in the real room, or as flat ink on a designed plate (blank_frames with glow / room keep), a matte studio backdrop or a canvas of glowing grid lines behind them (matte_background: seamless, flat, spot, room, grid), impact frames on the room while they stay natural (impact_frames: mono, invert, tint, punch), blank frames, a light streak, a glow ring.
+- Camera on footage: keyframes (zoom, slide, turn, blur, opacity with easing), punch-in, speed ramps, slow_pan (real slow motion with a steady camera slide across the shot), follow_subject (the camera tracks the person through the shot, optionally in eased slow motion), gaze_camera (the camera follows where the speaker looks), shake.
+- Type in scenes: masked line reveals, word-by-word and letter pops with wobble (sf.pop, PopWords), sticker outline type, solid 3D extruded type (sf.extrude, Text3D chrome/gold/candy/ice), footage inside huge letters (FootageInType), words that flow along a curve past the speaker with depth blur (sf.flow, WordFlow), type that racks into focus (sf.focus), lit type with a bloom (sf.glow, GlowType), type-on with a cursor (sf.typeOn), counters, highlights, strike-through, any font from the font list with italic serif accents.
+- Captions: pop, karaoke, boxed, stack, minimal, editorial (small clean sans with the key word in italic serif), keyword (small light connector words above one heavy key word); glow, focus-in, colour, position, font.
+- Objects and infographics (HTML scenes): cards, notifications, buttons pressed by a pointer, switches, chat bubbles, search fields, meters, a detailed product screen sharing the frame with the speaker (ScreenInfo), bar charts, stats, checklists, split screens, lower thirds, phone and browser frames, icons, drawn arrows and circles, HUD brackets and mono read-outs, timelines.
+- Picture: fifteen colour grades with exposure, warmth, tint, fade and split-toning, per video or per clip; grain, vignette; picture-in-picture, split and tiled frames; generated images and b-roll.
+- Sound: music placed with drops on given seconds, sound effects on cuts and hits, ducking.`;
+
+const CRAFT_ANALYST = `You are a senior motion designer and editor taking a reel apart so another designer can rebuild every move in it. The user saved this reel as top-tier work; they care about the intricacies: the small, specific things that make it feel made by hand.
+You are given strips: each strip is six frames, left to right, across a fraction of a second, so you can see how things move. Read every strip file before writing.
+List every distinct move you can see, not a summary. A move is one specific thing: one transition, one way a word arrives, one effect on the person, one object that appears and is used, one camera move, one layout. For each:
+- what: exactly what is on screen and what changes across the strip, frame by frame, as a designer would brief it (positions in the frame, sizes relative to the frame, colours, what is in front of and behind the person).
+- how: how it is made: the layers, the timing in seconds or frames, the easing feel (snaps, glides, overshoots, holds), what it is synced to.
+- For type: the face class (neutral grotesque, condensed caps, high-contrast italic serif, mono, script, chunky display), weight, case, size relative to the frame width, where it sits, its colour, and how it changes from word to word. Name the closest font from the font list.
+- build: how to rebuild it in the studio, naming the transitions, effects, helpers, blocks and tools from the capability list. If the studio cannot do it or cannot do it well, set gap to what is missing in one line; otherwise gap is null.
+- signature: true for the few moves that make this reel memorable, the ones worth stealing first.
+Do not skip small things: a cursor blink, a word in a different face, tracking marks on a face, a silhouette, a line that draws, a shadow, a sticker tilt, a number that counts, a frame inside a frame.
+Then describe the type system of the whole reel, and how playful it is and where the playfulness comes from.`;
+
+export const CRAFT_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  required: ['moves', 'type', 'playfulness'],
+  properties: {
+    moves: {type: 'array', maxItems: 40, items: {type: 'object', additionalProperties: false, required: ['at', 'kind', 'name', 'what', 'how', 'build', 'gap', 'signature', 'strip'], properties: {
+      at: num, dur: num, kind: {type: 'string', enum: MOVE_KINDS}, name: {type: 'string', description: '2-5 words a designer would call it'},
+      what: str, how: str, build: str, gap: {type: ['string', 'null']}, signature: {type: 'boolean'},
+      strip: {type: 'number', description: 'The number of the strip that shows it best'},
+    }}},
+    type: {type: 'object', additionalProperties: false, required: ['faces', 'rules'], properties: {
+      faces: {type: 'array', maxItems: 6, items: {type: 'object', additionalProperties: false, required: ['role', 'look', 'closest'], properties: {role: {type: 'string', description: 'captions, key word, hook, label, title, quote…'}, look: str, closest: {type: 'string', description: 'The closest font from the font list'}}}},
+      rules: {type: 'string', description: 'How type is sized, placed, coloured and changed from word to word in this reel'},
+    }},
+    playfulness: {type: 'string', description: 'How playful it is and what carries it, in two sentences'},
+  },
+};
+
+// Which strips to cut from the reel: one across every cut (to see the transition), then the whole reel in steps (to
+// see type, objects and effects arrive). Each strip is six frames over `span` seconds. Pure, so it is tested.
+export function stripMoments({duration = 0, cuts = []} = {}, {maxCuts = 16, maxSteps = 30} = {}) {
+  const out = [];
+  const pick = cuts.length <= maxCuts ? cuts : Array.from({length: maxCuts}, (_, i) => cuts[Math.round(i * (cuts.length - 1) / (maxCuts - 1))]);
+  for (const c of [...new Set(pick)]) {
+    const at = Math.max(0, c - 0.25);
+    if (at + 0.5 <= duration) out.push({at: +at.toFixed(2), span: 0.5, why: `across the cut at ${c}s`});
+  }
+  const step = Math.max(1, duration / maxSteps);
+  for (let t = 0; t + 0.4 < duration; t += step) out.push({at: +t.toFixed(2), span: +Math.min(step, 1.5, duration - t).toFixed(2), why: `${t.toFixed(1)}s to ${(t + Math.min(step, 1.5)).toFixed(1)}s`});
+  return out.sort((a, b) => a.at - b.at);
+}
+
+async function saveStrips(video, id, moments) {
+  const dir = path.join(thumbsDir(), id, 'strips');
+  fs.rmSync(dir, {recursive: true, force: true});
+  fs.mkdirSync(dir, {recursive: true});
+  const out = [];
+  for (const [i, m] of moments.entries()) {
+    const name = `${String(i + 1).padStart(2, '0')}-${m.at.toFixed(2)}s.jpg`;
+    await P.ff('ffmpeg', ['-v', 'error', '-y', '-ss', m.at.toFixed(3), '-t', (m.span + 0.05).toFixed(3), '-i', video, '-vf', `fps=${(6 / m.span).toFixed(3)},scale=216:-2,tile=6x1`, '-frames:v', '1', '-q:v', '4', path.join(dir, name)]).catch(() => {});
+    if (fs.existsSync(path.join(dir, name))) out.push({...m, file: name});
+  }
+  return out;
+}
+export const stripFile = (id, name) => path.join(thumbsDir(), path.basename(id), 'strips', path.basename(name));
+
+export const craftPrompt = ({card, measured, script, strips, dir}) => [
+  `Reel "${card.title}": ${card.summary} ${measured.duration}s, ${measured.cuts} cuts.`,
+  CAPABILITIES,
+  FONT_GUIDE,
+  script.length ? `Spoken, with start times:\n${script.map((l) => `${l.at}s ${l.text}`).join('\n').slice(0, 3000)}` : 'No speech.',
+  `Strips, in order (Read every one; each is six frames left to right):\n${strips.map((f, i) => `${i + 1}. ${path.join(dir, f.file)} (from ${f.at}s over ${f.span}s, ${f.why})`).join('\n')}`,
+].join('\n\n');
+
+// The craft pass on one reel whose video is still on disk. Returns {moves, type, playfulness, strips}.
+export async function studyCraft({video, id, card, meta, measured, script, auth, model = MODELS.reviewer, say = () => {}, abortController, drive}) {
+  say('Cutting strips across every cut and through the reel');
+  const strips = await saveStrips(video, id, stripMoments({duration: measured.duration, cuts: meta.cuts ?? []}));
+  if (!strips.length) return null;
+  say(`Taking the craft apart, move by move, from ${strips.length} strips`);
+  const dir = path.join(thumbsDir(), id, 'strips');
+  const stream = runAgent({cwd: dir, auth, model, system: CRAFT_ANALYST, tools: ['Read'], schema: CRAFT_SCHEMA, abortController, prompt: craftPrompt({card, measured, script, strips, dir})});
+  const o = (await (drive ?? drainDone)(stream)).output;
+  if (!o?.moves) return null;
+  const moves = o.moves.map((m) => ({...m, strip: strips[Math.round(m.strip) - 1]?.file ?? null})).sort((a, b) => a.at - b.at);
+  // keep only the strips a move points at: the rest were for reading
+  const keep = new Set(moves.map((m) => m.strip).filter(Boolean));
+  for (const f of strips) if (!keep.has(f.file)) fs.rmSync(path.join(dir, f.file), {force: true});
+  return {moves, type: o.type, playfulness: o.playfulness};
+}
+
+// ---- reading the moves back ----
+const moveText = (m) => [m.kind, m.name, m.what, m.how, m.build].join(' ');
+// the moves across the base that match a brief (and a kind), signature moves and higher tiers first
+export function lookupMoves(all, {query = '', kind, k = 8, gapsToo = false} = {}) {
+  const q = toks(query);
+  const out = [];
+  for (const c of reelsOf(all)) for (const m of c.moves ?? []) {
+    if (kind && m.kind !== kind) continue;
+    if (m.gap && !gapsToo) continue;
+    const t = toks(moveText(m));
+    let s = 0;
+    for (const w of q) if (t.has(w)) s += 1;
+    if (q.size && !s) continue;
+    out.push({s: (s + (m.signature ? 1.5 : 0) + 0.5) * weightOf(c), m, c});
+  }
+  out.sort((a, b) => b.s - a.s);
+  const per = new Map();
+  return out.filter(({c}) => (per.set(c.id, (per.get(c.id) ?? 0) + 1), per.get(c.id) <= 3)).slice(0, k).map(({m, c}) => compactMove(m, c));
+}
+export const compactMove = (m, c) => {
+  const file = m.strip ? stripFile(c.id, m.strip) : null;
+  return {reel: c.title, at: m.at, kind: m.kind, name: m.name, what: m.what, how: m.how, build: m.build, ...(m.gap && {gap: m.gap}), ...(m.signature && {signature: true}), strip: file && fs.existsSync(file) ? file : null};
+};
+// what the saved reels do that the studio cannot build yet, most wanted first
+export function gapsOf(all) {
+  const out = [];
+  for (const c of reelsOf(all)) for (const m of c.moves ?? []) if (m.gap) out.push({reel: c.title, at: m.at, kind: m.kind, name: m.name, gap: m.gap, what: m.what, weight: weightOf(c) + (m.signature ? 1 : 0)});
+  return out.sort((a, b) => b.weight - a.weight);
+}
+// the type of the whole base: which faces the saved reels use for which job, and their rules. This is what the
+// font choice of a new video starts from, and it changes as reels are added.
+export function typeProfile(all) {
+  const faces = new Map();
+  const rules = [];
+  for (const c of reelsOf(all)) {
+    for (const f of c.type?.faces ?? []) {
+      const key = `${String(f.role).toLowerCase()}: ${f.closest}`;
+      faces.set(key, (faces.get(key) ?? 0) + weightOf(c));
+    }
+    if (c.type?.rules) rules.push({reel: c.title, rules: c.type.rules, w: weightOf(c)});
+  }
+  return {faces: [...faces].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => `${k} (${n})`), rules: rules.sort((a, b) => b.w - a.w).slice(0, 5).map((r) => `${r.reel}: ${r.rules}`)};
+}
+// how often each kind of move appears per reel: the mix a new video should aim for
+export function moveMix(all) {
+  const reels = reelsOf(all).filter((c) => c.moves?.length);
+  if (!reels.length) return null;
+  const mix = {};
+  for (const c of reels) for (const m of c.moves) mix[m.kind] = (mix[m.kind] ?? 0) + 1;
+  return Object.fromEntries(Object.entries(mix).sort((a, b) => b[1] - a[1]).map(([k, n]) => [k, +(n / reels.length).toFixed(1)]));
+}
+
 // ---- what top reels in a niche measure: the numbers the Director aims for and the Critic checks ----
 const median = (xs) => {
   const v = xs.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
@@ -344,6 +497,8 @@ export const compact = (c) => ({
   links: c.links?.map((l) => `${l.beat}@${l.at}s: ${l.technique}${l.sound ? ` + ${l.sound}` : ''}`),
   measured: c.measured && {duration: c.measured.duration, avgShot: c.measured.avgShot, hookFirstCut: c.measured.hookFirstCut, onBeatPct: c.measured.onBeatPct, wordsPerSec: c.measured.wordsPerSec},
   whyItWorks: c.whyItWorks,
+  moves: (c.moves ?? []).filter((m) => m.signature && !m.gap).slice(0, 6).map((m) => `${m.at}s ${m.kind} "${m.name}": ${m.what} Build: ${m.build}`.slice(0, 420)),
+  type: c.type?.rules,
   thumb: fs.existsSync(path.join(thumbsDir(), `${c.id}.jpg`)) ? path.join(thumbsDir(), `${c.id}.jpg`) : null,
   frames: (c.frames ?? []).map((f) => ({at: f.at, label: f.label, file: frameFile(c.id, f.file)})).filter((f) => fs.existsSync(f.file)),
 });
@@ -366,6 +521,8 @@ export function refsFor(all, {brief = '', style = '', exemplars = [], k = 3} = {
   // 2. one style reference that matches the brief
   const q = toks(brief);
   if (q.size) for (const s of lookupStyles(all, {query: brief, k: 1})) add(s.image, styleLabel(s));
+  // 2b. the one move in the base closest to this scene, as a strip (six frames across the move) with its recipe
+  if (q.size) for (const m of lookupMoves(all, {query: brief, k: 1})) if (m.strip) add(m.strip, `Move from "${m.reel}" at ${m.at}s, six frames left to right: ${m.name}. ${m.what} How: ${m.how} Build: ${m.build}`.slice(0, 900));
   // 3. frames of the reels the plan borrows from, else of the reels that match the brief
   const noteOf = (c) => exemplars.find((e) => String(e).toLowerCase().includes(String(c.title).toLowerCase()));
   const named = reels.filter(({c}) => noteOf(c));
@@ -396,7 +553,7 @@ export function refsFor(all, {brief = '', style = '', exemplars = [], k = 3} = {
   return out;
 }
 
-export const TASTE_RULES = `The Taste Base (taste_lookup) holds reels the user saved as top-tier examples, and style references (images of the fonts, text treatments and effects they want), each with its story card (archetype, hook, timed beats, open loops, payoff, ending) and measured craft. Before planning a video, look up 3-5 exemplars for the brief and the niche's target numbers (hook time, shot length, words per second, payoff position, beats per 10 s). Story first: pick the archetype and hook from what works in the exemplars, then map every scene to a beat, and say which exemplar each scene borrows from. Builders are shown up to three reference frames per scene automatically: frames of the exemplars the story plan names, picked by the words of the shot brief, plus any Taste Base image whose file path you write in the brief. So name the exemplar and the moment a scene borrows from in its brief. Rebuild an exemplar's techniques with Storyforge's HyperFrames engine: whip-pan → transition shader:whip-pan (or whip), glitch → shader:glitch, light-leak → shader:light-leak, chromatic-aberration → shader:chromatic-split, film-burn → shader:ridged-burn, match-cut / mask-reveal → shader:cross-warp-morph or sf.reveal mask, beat-flash → shader:flash-through-white or impact_frames, zoom-punch → impact frames (punch) or shader:cinematic-zoom, 3d-extrude-text → sf.text3d in a scene or title_3d on the cut, kinetic-word-pop → sf.kinetic / sf.punch, text-behind-subject → text_behind_subject, circle-highlight → sf.scribble circle, arrow-callout → the Callout block, counter-number → sf.counter, progress-bar → sf.progress, split-screen → the SplitScreen block, grain / vignette → set_look, fast camera moves → export with motion blur.`;
+export const TASTE_RULES = `The Taste Base (taste_lookup) holds reels the user saved as top-tier examples, and style references (images of the fonts, text treatments and effects they want), each with its story card (archetype, hook, timed beats, open loops, payoff, ending), measured craft and its moves: every transition, piece of type, effect on the person, object, infographic and camera move in it, described so it can be rebuilt, with the tool or block that builds it. The lookup also returns the moves that match the brief (ask again with kind to see more of one kind), the type profile of the whole base (which faces do which job: start the font choice here), and the mix of move kinds per reel. The lookup also lists add-ons (moves the studio already built from these reels as reusable blocks: name one in a scene brief and the Builder is handed it) and canBeBuilt (moves in the reels the studio lacks: create_addon builds one). Plan at the level of moves: for each scene name the move it borrows and pass its what / how / build into the brief; take the intricacies (a cursor blink, a word in another face, tracking marks, a silhouette) and not only the big idea. Before planning a video, look up 3-5 exemplars for the brief and the niche's target numbers (hook time, shot length, words per second, payoff position, beats per 10 s). Story first: pick the archetype and hook from what works in the exemplars, then map every scene to a beat, and say which exemplar each scene borrows from. Builders are shown up to three reference frames per scene automatically: frames of the exemplars the story plan names, picked by the words of the shot brief, plus any Taste Base image whose file path you write in the brief. So name the exemplar and the moment a scene borrows from in its brief. Rebuild an exemplar's techniques with Storyforge's HyperFrames engine: whip-pan → transition shader:whip-pan (or whip), glitch → shader:glitch, light-leak → shader:light-leak, chromatic-aberration → shader:chromatic-split, film-burn → shader:ridged-burn, match-cut / mask-reveal → shader:cross-warp-morph or sf.reveal mask, beat-flash → shader:flash-through-white or impact_frames, zoom-punch → impact frames (punch) or shader:cinematic-zoom, 3d-extrude-text → sf.text3d in a scene or title_3d on the cut, kinetic-word-pop → sf.kinetic / sf.punch, text-behind-subject → text_behind_subject, circle-highlight → sf.scribble circle, arrow-callout → the Callout block, counter-number → sf.counter, progress-bar → sf.progress, split-screen → the SplitScreen block, grain / vignette → set_look, fast camera moves → export with motion blur.`;
 
 
 // ---- style references: screenshots of an effect, a font, a text treatment, a colour look ----

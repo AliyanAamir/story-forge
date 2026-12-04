@@ -168,3 +168,51 @@ export function gazeKeys({look = [1, 0], duration, width = 1080, height = 1920, 
   }
   return keys.filter((k, i, all) => i === 0 || k.at > all[i - 1].at);
 }
+
+// A slow, steady slide across a shot: the picture is held slightly large and travels at one speed for the whole
+// clip (linear, so it reads as a camera on a slider, not an eased move). direction is the way the CAMERA travels.
+export const PANS = {left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]};
+export function panKeys({direction = 'right', duration, width = 1080, height = 1920, amount = 0.08, push = 0}) {
+  const [gx, gy] = PANS[direction] ?? PANS.right;
+  const x = Math.round(gx * amount * width), y = Math.round(gy * amount * height);
+  const scale = +(1 + amount * 2.2).toFixed(3);
+  return [
+    {at: 0, x, y, scale, rotate: 0},
+    {at: Math.max(1, duration - 1), x: -x, y: -y, scale: +(scale + push).toFixed(3), rotate: 0, ease: 'linear'},
+  ];
+}
+
+// The camera follows a subject: points are the (smoothed) head centre through the clip as 0-1 of the frame. The
+// picture is held at `zoom` (a slow push from a little wider) and slid so the head stays at `target`; the slide is
+// limited to the margin the zoom gives, so the frame is always covered. amount < 1 follows only part of the way
+// (the subject still moves a little in frame, which reads as a human operator).
+export function followKeys({points, duration, width = 1080, height = 1920, zoom = 1.2, target = [0.5, 0.4], amount = 0.85, step = 5}) {
+  const at = (f) => {
+    let a = points[0], b = points[points.length - 1];
+    for (const p of points) { if (p.at <= f) a = p; if (p.at >= f) { b = p; break; } }
+    const t = b.at > a.at ? (f - a.at) / (b.at - a.at) : 0;
+    return {x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t};
+  };
+  const every = Math.max(step, Math.ceil(duration / 38));
+  const frames = [];
+  for (let f = 0; f < duration - 1; f += every) frames.push(f);
+  frames.push(duration - 1);
+  const from = Math.max(1.02, zoom - 0.07);
+  return frames.map((f, i) => {
+    const s = +(from + (zoom - from) * (f / Math.max(1, duration - 1))).toFixed(3);
+    const h = at(f), lim = (v, size) => Math.max(-((s - 1) * size) / 2, Math.min(((s - 1) * size) / 2, v));
+    const x = lim(((target[0] - 0.5) - (h.x - 0.5) * s) * width * amount, width), y = lim(((target[1] - 0.5) - (h.y - 0.5) * s) * height * amount, height);
+    return {at: f, x: Math.round(x), y: Math.round(y), scale: s, rotate: 0, ...(i && {ease: 'linear'})};
+  });
+}
+
+// Slow motion that is eased into and out of: for a clip whose file is already slowed to `rate`, a speed ramp that
+// starts and ends at real speed (1 / rate on the slowed file) and settles to the slow speed in between.
+export function easedSlowRamp(duration, rate, ease = 14) {
+  const e = Math.max(2, Math.min(ease, Math.floor(duration / 3))), fast = Math.min(RAMP_RANGE[1], 1 / rate);
+  const curve = (t) => 1 + (fast - 1) * (1 - t * t * (3 - 2 * t));
+  const pts = [];
+  for (let i = 0; i <= 4; i++) pts.push([Math.round((e * i) / 4), +curve(i / 4).toFixed(3)]);
+  for (let i = 0; i <= 4; i++) pts.push([duration - e + Math.round((e * i) / 4), +curve(1 - i / 4).toFixed(3)]);
+  return pts.filter((p, i, all) => i === 0 || p[0] > all[i - 1][0]);
+}

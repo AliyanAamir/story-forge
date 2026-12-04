@@ -16,7 +16,11 @@ export const FONTS = Object.values(FONT_GROUPS).flat();
 // for prompts: every group with its fonts on one line
 // Pairings that are known to work: [display, body, what it is for]. The body face also sets the one contrasting
 // accent word or line, so a video has two voices, never one font shouting everything.
+// families that also ship their italic cut: the serif italic is the accent word in captions (Taste Base: most of
+// the saved reels set one word of a clean sans line in an italic serif)
+export const ITALICS = ['Instrument Serif', 'Playfair Display', 'Fraunces', 'Inter Tight', 'DM Sans'];
 export const FONT_PAIRS = [
+  ['Inter Tight', 'Instrument Serif', 'the creator look of the Taste Base: a clean neutral sans, small and tight, with the key word in italic serif'],
   ['Bricolage Grotesque', 'Instrument Serif', 'modern creator, startup, talking head: heavy tight grotesk, serif for the quiet line'],
   ['Instrument Serif', 'Hanken Grotesk', 'editorial, story, quotes: large calm serif, small grotesk labels'],
   ['Fraunces', 'Familjen Grotesk', 'warm, personal, food, lifestyle'],
@@ -28,7 +32,7 @@ export const FONT_PAIRS = [
   ['Anton', 'Instrument Serif', 'loud hook with one elegant counter-line'],
   ['Dela Gothic One', 'Familjen Grotesk', 'street, pop, meme with taste'],
 ];
-export const TYPE_RULES = `Type rules: two families per video (a pairing below or your own display + body), the display face for the few big words, the body face for everything else and for the one contrasting accent line. Three sizes at most: hero, support, label. Grotesk and serif headlines are set tight (letter-spacing -0.02em to -0.04em) in sentence case or caps by intent, never everything in caps; wide spacing only on small caps labels. Condensed impact faces (Anton, Bebas Neue, League Gothic) are for one hook, not the whole video.`;
+export const TYPE_RULES = `Type rules: two families per video (a pairing below or your own display + body), the display face for the few big words, the body face for everything else and for the one contrasting accent line. Three sizes at most: hero, support, label. Grotesk and serif headlines are set tight (letter-spacing -0.02em to -0.04em) in sentence case or caps by intent, never everything in caps; wide spacing only on small caps labels. Condensed impact faces (Anton, Bebas Neue, League Gothic) are for one hook, not the whole video. What the saved reels do, and the default unless the brief says otherwise: type is small and calm most of the time (a neutral sans such as Inter Tight at weight 500-700, sentence case, white, near the speaker's head or upper left, rarely the bottom third), and it changes voice per word: the key word goes into an italic serif (Instrument Serif italic) or gets size and weight while the connector words stay small and light italic above it; a mono face (JetBrains Mono, Geist Mono) only for interface labels and numbers; one condensed caps line (Anton, Bebas Neue) for the hook. One colour for emphasis. Avoid the all-caps yellow-stroke caption look.`;
 export const FONT_GUIDE = `${Object.entries(FONT_GROUPS).map(([g, f]) => `- ${g}: ${f.join(', ')}`).join('\n')}
 Pairings that work (display + body):
 ${FONT_PAIRS.map(([d, b, use]) => `- ${d} + ${b}: ${use}`).join('\n')}

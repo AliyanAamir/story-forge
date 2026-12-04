@@ -105,6 +105,7 @@ Classes: `.sf-display .sf-sans .sf-mono .sf-accent .sf-muted .sf-upper`, layout 
 | `sf.fit(sel, {width})` | shrink big type until it fits that share of the frame width; call it before animating |
 | `sf.extrude(tl, sel, {at, dur, from, to, drift, hold, tilt, depth, color, side, out})` | solid 3D type with real depth: swings in, then keeps turning slowly; put it before a subject layer to stand it in the room behind the speaker |
 | `sf.focus(tl, sel, {at, dur, from, out})` | rack focus: the type starts as a soft blur of light and the lens finds it; softens away on `out`. Looks filmed |
+| `sf.flow(tl, sel, {at, path: [[x,y],[x,y],[x,y]], step, life, blur, tilt})` | words stream along a curve with depth: each arrives far (small, soft), passes through sharp, leaves soft. Curve the path around the speaker |
 | `sf.glow(tl, sel, {at, amount, color, pulse, out})` | light comes up around the letters (class `sf-glowtype`), like a sign switching on; one glow colour per video |
 | `sf.orbit(tl, sel, {at, dur, turns, radius, tilt, roll, side, copy, out})` | type on a 3D ring that turns; `side: 'back'` and `'front'` on two elements wrap it around a subject layer |
 | `sf.icons()` / `sf.icon(name, {size, color})` | fill `<span data-sf-icon="rocket">`, or markup |
@@ -146,7 +147,8 @@ carry the real picture (iris, tear, shape wipe, zoom through, card flip) built f
 
 `blocks/` holds a working scene per block: copy the markup and script into your scene and rename the ids.
 LowerThird, TitleCard, Stamp, Callout, SplitCompare, BarChart, Stat, Checklist, Text3D, SplitScreen, PopWords (letters pop up and bob like stickers).
-Lit and filmed type: GlowType (a small line, then the big word is found by the lens and its light comes up). Infographic with the footage: ScreenInfo (the product's detailed screen over the top of the frame, the speaker below, a lit step caption on the seam).
+Fonts in scenes come from the theme: `var(--sf-display)`, `var(--sf-sans)`, `var(--sf-mono)` and `var(--sf-serif)` (the italic serif for the accent word: set `font-style: italic`).
+Lit and filmed type: WordFlow (an italic serif word holds, then the sentence flows along a curve past the speaker with depth blur), GlowType (a small line, then the big word is found by the lens and its light comes up). Infographic with the footage: ScreenInfo (the product's detailed screen over the top of the frame, the speaker below, a lit step caption on the seam).
 Motion objects (read `references/motion-objects.md` before designing any card, button or interface piece): ObjectCards (a notification and a stat card), ObjectButton (a field types, the pointer presses a button), ObjectChat (chat bubbles).
 With footage layers: SubjectRing (words orbit the speaker), Word3D (a solid 3D word turning behind the speaker), FootageInType (the picture inside huge letters), ShapeTransition (a transition you design across a cut).
 

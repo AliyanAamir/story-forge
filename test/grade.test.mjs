@@ -45,3 +45,35 @@ test('setLook merges, validates and drops cleared fields', () => {
   assert.throws(() => T.setLook(p, {grade: 'nope'}));
   assert.throws(() => T.setLook(p, {subject: 'purple'}));
 });
+
+test('panKeys slides at one speed and always covers the frame', async () => {
+  const MK = await import('../core/motionkeys.mjs');
+  const k = MK.panKeys({direction: 'right', duration: 90, width: 1080, height: 1920, amount: 0.08, push: 0.03});
+  assert.equal(k.length, 2);
+  assert.equal(k[0].x, -k[1].x);
+  assert.equal(k[1].ease, 'linear');
+  assert.ok(Math.abs(k[0].x) <= (k[0].scale - 1) * 1080 / 2);
+  assert.equal(MK.panKeys({direction: 'up', duration: 30}).at(-1).at, 29);
+});
+
+test('the camera follows a head, eased, inside the margin the zoom gives', async () => {
+  const MK = await import('../core/motionkeys.mjs');
+  const {headOf, smoothPath} = await import('../core/track.mjs');
+  const w = 72, h = 128, a = new Uint8Array(w * h);
+  for (let y = 20; y < 40; y++) for (let x = 40; x < 56; x++) a[y * w + x] = 255;
+  for (let y = 40; y < h; y++) for (let x = 20; x < 70; x++) a[y * w + x] = 255;
+  const head = headOf(a, w, h);
+  assert.ok(Math.abs(head.x - 48 / 72) < 0.03 && head.y > 0.15 && head.y < 0.32);
+  assert.equal(headOf(new Uint8Array(w * h), w, h), null);
+  const raw = Array.from({length: 45}, (_, i) => ({at: i * 2, x: 0.4 + (i > 20 ? 0.2 : 0) + (i % 2 ? 0.01 : -0.01), y: 0.35}));
+  const pts = smoothPath(raw, 6);
+  assert.ok(Math.max(...pts.slice(1).map((p, i) => Math.abs(p.x - pts[i].x))) < 0.03);
+  const keys = MK.followKeys({points: pts, duration: 90, zoom: 1.2});
+  assert.ok(keys.length <= 40 && keys.at(-1).at === 89);
+  for (const k of keys) assert.ok(Math.abs(k.x) <= ((k.scale - 1) * 1080) / 2 + 1 && Math.abs(k.y) <= ((k.scale - 1) * 1920) / 2 + 1);
+  assert.ok(keys[0].x > keys.at(-1).x);
+  const ramp = MK.easedSlowRamp(90, 0.4, 14);
+  assert.equal(ramp[0][1], 2.5);
+  assert.equal(ramp.find((p) => p[0] === 14)[1], 1);
+  assert.equal(ramp.at(-1)[0], 90);
+});

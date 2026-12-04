@@ -491,6 +491,11 @@
   {
    "weight": 400,
    "file": "InstrumentSerif/03435c642a.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "InstrumentSerif/4168286656.woff2",
+   "style": "italic"
   }
  ],
  "DM Serif Display": [
@@ -535,6 +540,26 @@
   {
    "weight": 900,
    "file": "Fraunces/1928b817ea.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "Fraunces/3cf092e2ab.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 500,
+   "file": "Fraunces/3cf092e2ab.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 600,
+   "file": "Fraunces/3cf092e2ab.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 700,
+   "file": "Fraunces/3cf092e2ab.woff2",
+   "style": "italic"
   }
  ],
  "Young Serif": [
@@ -567,6 +592,26 @@
   {
    "weight": 900,
    "file": "PlayfairDisplay/fdd6c39166.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "PlayfairDisplay/46289fbad7.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 500,
+   "file": "PlayfairDisplay/46289fbad7.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 600,
+   "file": "PlayfairDisplay/46289fbad7.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 700,
+   "file": "PlayfairDisplay/46289fbad7.woff2",
+   "style": "italic"
   }
  ],
  "Gloock": [
@@ -991,6 +1036,26 @@
   {
    "weight": 900,
    "file": "InterTight/a807ee01ad.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "InterTight/62b5b7cde0.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 500,
+   "file": "InterTight/62b5b7cde0.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 600,
+   "file": "InterTight/62b5b7cde0.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 700,
+   "file": "InterTight/62b5b7cde0.woff2",
+   "style": "italic"
   }
  ],
  "Manrope": [
@@ -1123,6 +1188,26 @@
   {
    "weight": 900,
    "file": "DMSans/f71cbe2c46.woff2"
+  },
+  {
+   "weight": 400,
+   "file": "DMSans/f7ef4d0049.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 500,
+   "file": "DMSans/f7ef4d0049.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 600,
+   "file": "DMSans/f7ef4d0049.woff2",
+   "style": "italic"
+  },
+  {
+   "weight": 700,
+   "file": "DMSans/f7ef4d0049.woff2",
+   "style": "italic"
   }
  ],
  "Outfit": [

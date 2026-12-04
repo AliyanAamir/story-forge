@@ -187,6 +187,42 @@
       return tl;
     },
     // a button is pressed: it dips, springs back and sends a ring out. {at, ring: false}
+    // words that flow: each word enters far away (small, soft, dim), travels along a curve through the sharp plane,
+    // and drifts on while the next arrives, so a sentence streams past the speaker with depth. The element's words
+    // are split; `path` is frame-pixel points the stream passes through [[x,y],[x,y],[x,y]] (start, middle, end).
+    // {at, path, step: seconds between words, life, per: words per wave (3), bend: how much the line arcs, blur px, tilt deg, out}
+    flow: function (tl, sel, o) {
+      o = o || {};
+      var el = one(sel);
+      if (!el) return tl;
+      var split = window.SplitText ? new window.SplitText(el, {type: 'words', wordsClass: 'sf-w'}) : null;
+      var parts = split ? split.words : [el];
+      var p = o.path || [[160, 760], [540, 520], [920, 640]];
+      var at = o.at || 0, step = o.step || 0.28, life = o.life || 1.5, blur = o.blur == null ? 14 : o.blur, tilt = o.tilt == null ? 10 : o.tilt;
+      el.style.position = 'absolute'; el.style.left = '0'; el.style.top = '0'; el.style.width = '0'; el.style.height = '0';
+      // words travel in waves of up to `per` words: each wave is a short line laid along the curve around the
+      // middle point, so every word has its own place and nothing piles up
+      var per = o.per || 3, bend = o.bend == null ? 0.00042 : o.bend, gap = o.gap == null ? 0.36 : o.gap;
+      parts.forEach(function (w) { w.style.position = 'absolute'; w.style.left = '0'; w.style.top = '0'; w.style.whiteSpace = 'nowrap'; w.style.willChange = 'transform, filter'; });
+      var fsz = parseFloat(getComputedStyle(el).fontSize) || 80;
+      for (var a = 0; a < parts.length; a += per) {
+        var wave = parts.slice(a, a + per), widths = wave.map(function (w) { return w.offsetWidth; });
+        var total = widths.reduce(function (x, y) { return x + y; }, 0) + fsz * gap * (wave.length - 1), cum = -total / 2;
+        var leave = at + (a + per) * step - 0.12;
+        wave.forEach(function (w, n) {
+          var i = a + n, t = at + i * step, dx = cum + widths[n] / 2;
+          cum += widths[n] + fsz * gap;
+          // the slot on the curve: an arc that rises over the middle point, the word turned to follow it
+          var sx = p[1][0] + dx, sy = p[1][1] + bend * dx * dx * (p[1][1] < (p[0][1] + p[2][1]) / 2 ? 1 : -1), rot = Math.atan(2 * bend * dx) * 57.3 * (p[1][1] < (p[0][1] + p[2][1]) / 2 ? 1 : -1);
+          tl.fromTo(w, {x: p[0][0], y: p[0][1], xPercent: -50, yPercent: -50, scale: 0.4, rotation: rot - tilt, opacity: 0, filter: 'blur(' + blur + 'px)'},
+            {x: sx, y: sy, scale: 1, rotation: rot, opacity: 1, filter: 'blur(0px)', duration: life * 0.36, ease: 'power3.out', immediateRender: true}, t);
+          // it keeps drifting along the curve while it is read, then passes the lens: bigger, softer, gone
+          tl.to(w, {x: '+=' + (p[2][0] - p[0][0]) * 0.03, duration: Math.max(0.05, leave - t - life * 0.36), ease: 'none'}, t + life * 0.36);
+          tl.to(w, {x: p[2][0] + dx * 0.5, y: p[2][1], scale: 1.45, rotation: rot + tilt * 0.6, opacity: 0, filter: 'blur(' + blur * 1.2 + 'px)', duration: life * 0.3, ease: 'power2.in'}, (a + per >= parts.length && o.out != null ? o.out : leave) + n * 0.05);
+        });
+      }
+      return tl;
+    },
     // rack focus: the type starts as a soft blur of light and the lens finds it; with `out` it softens away again.
     // Looks shot, not typed. {at, dur, from: blur px (default 0.3 of the font size), out, drift: scale it loses while focusing}
     focus: function (tl, sel, o) {

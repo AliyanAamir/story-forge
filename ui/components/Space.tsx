@@ -232,8 +232,14 @@ type TasteCard = {
   links?: {beat: string; at: number; technique: string; sound: string}[];
   measured?: {duration: number; cuts: number; avgShot: number; hookFirstCut: number | null; onBeatPct: number | null; bpm: number | null; drops: number[]; wordsPerSec: number};
   script?: {at: number; text: string}[]; whyItWorks: string;
+  moves?: {at: number; kind: string; name: string; what: string; how: string; build: string; gap: string | null; signature: boolean}[];
+  type?: {faces: {role: string; look: string; closest: string}[]; rules: string}; playfulness?: string;
 };
 type Targets = {niche: string; reels: number; duration: number | null; avgShot: number | null; hookFirstCut: number | null; hookAt: number | null; onBeatPct: number | null; wordsPerSec: number | null; beatsPer10s: number | null; payoffPosition: number | null; archetypes: Record<string, number>[]; hooks: Record<string, number>[]; endings: Record<string, number>[]; techniques: Record<string, number>[]};
+type Addon = {name: string; title: string; kind: string; what: string; usage: string; needs: string; matches: string; frames: number; previews: string[]; reference: string | null; from: {reel: string; at: number} | null};
+type Gap = {key: string; reel: string; at: number; kind: string; name: string; what: string; gap: string; signature: boolean; strip: string | null};
+type Workshop = {busy: boolean; addons: Addon[]; gaps: Gap[]; moves: number; studied: number; reels: number};
+type AddonEvent = {type: 'start' | 'step' | 'done' | 'error' | 'finished'; name?: string; text?: string; title?: string; built?: string[]; failed?: {name: string; error: string}[]};
 type TasteEvent = {type: 'start' | 'step' | 'done' | 'error' | 'finished'; url?: string; index?: number; total?: number; text?: string; title?: string; studied?: string[]; skipped?: number; failed?: {url: string; error: string}[]};
 const BROWSERS = ['', 'chrome', 'safari', 'arc', 'brave', 'firefox', 'edge'];
 const pairs = (l: Record<string, number>[] = [], n = 5) => l.slice(0, n).map((o) => Object.entries(o)[0]);
@@ -246,7 +252,22 @@ function Taste({run, toast}: {run: Run; toast: Toast}) {
   const [all, setAll] = useState<(TasteCard | StyleCard)[]>([]);
   const cards = useMemo(() => all.filter((c): c is TasteCard => (c as StyleCard).type !== 'image'), [all]);
   const styles = useMemo(() => all.filter((c): c is StyleCard => (c as StyleCard).type === 'image'), [all]);
-  const [view, setView] = useState<'reels' | 'styles'>('reels');
+  const [view, setView] = useState<'reels' | 'styles' | 'workshop'>('reels');
+  const [shop, setShop] = useState<Workshop | null>(null);
+  const [making, setMaking] = useState<{name?: string; step?: string} | null>(null);
+  const [idea, setIdea] = useState('');
+  const loadShop = () => void call<Workshop>('addons:list').then((w) => (setShop(w), w.busy || setMaking(null)), () => {});
+  useEffect(loadShop, [all.length]);
+  useEffect(() => on('addons', (e: AddonEvent) => {
+    if (e.type === 'start') setMaking({name: e.name, step: 'Starting'});
+    else if (e.type === 'step') setMaking((m) => ({...m, step: e.text}));
+    else if (e.type === 'done') (loadShop(), toast(`Add-on built: ${e.title ?? e.name}`, 'info'));
+    else if (e.type === 'error') toast(`${e.name ? `${e.name}: ` : ''}${e.text ?? 'The build failed'}`, 'error');
+    if (e.type === 'finished' || (e.type === 'error' && !e.name)) (setMaking(null), loadShop());
+  }), []);
+  const build = async (args: {key?: string; what?: string; name?: string; top?: number}) => {
+    if (await run(call('addons:build', args))) setMaking({name: args.name, step: 'Starting'});
+  };
   const [kind, setKind] = useState('');
   const [failed, setFailed] = useState<{url: string; error: string}[]>([]);
   const [adding, setAdding] = useState(false);
@@ -313,6 +334,7 @@ function Taste({run, toast}: {run: Run; toast: Toast}) {
         <div className="tb-seg tb-view" role="tablist">
           <button role="tab" aria-selected={view === 'reels'} className={view === 'reels' ? 'on' : ''} onClick={() => setView('reels')}>Reels {cards.length}</button>
           <button role="tab" aria-selected={view === 'styles'} className={view === 'styles' ? 'on' : ''} onClick={() => setView('styles')}>Style references {styles.length}</button>
+          <button role="tab" aria-selected={view === 'workshop'} className={view === 'workshop' ? 'on' : ''} onClick={() => setView('workshop')}>Workshop {shop?.addons.length ?? 0}</button>
         </div>
       )}
 
@@ -370,6 +392,53 @@ function Taste({run, toast}: {run: Run; toast: Toast}) {
         </div>
       )}
 
+      {view === 'workshop' && shop && (
+        <div className="ws">
+          <p className="muted ws-lead">Every reel is taken apart move by move: {shop.moves} moves found in {shop.studied} of {shop.reels} reels. Moves the studio could not make are listed here. The Toolsmith builds each one once as an add-on (it writes the scene, checks it, renders it and compares it with the reference), and every later video can use it.{shop.studied < shop.reels ? ' Reels studied before this version have no moves yet: add them again to re-study.' : ''}</p>
+          {making && (
+            <div className="tb-progress">
+              <div className="row"><i className="spin" /><span className="ellipsis"><b>{making.name ?? 'Add-on'}</b> {making.step}</span><span className="spacer" /><button className="ghost small" onClick={() => call('addons:stop')}><Icon name="stop" size={12} /> Stop</button></div>
+            </div>
+          )}
+          <div className="ws-new">
+            <input placeholder="Describe a move to build: what is on screen and how it moves…" value={idea} onChange={(e) => setIdea(e.target.value)} />
+            <button disabled={!!making || idea.trim().length < 12} onClick={() => (build({what: idea.trim(), name: idea.trim().split(/\s+/).slice(0, 4).join(' ')}), setIdea(''))}>Build it</button>
+            {shop.gaps.length > 0 && <button className="primary" disabled={!!making} onClick={() => build({top: 3})}>Build the top {Math.min(3, shop.gaps.length)}</button>}
+          </div>
+          {shop.addons.length > 0 && <h4 className="ws-h">Add-ons {shop.addons.length}</h4>}
+          <div className="ws-list">
+            {shop.addons.map((a) => (
+              <div key={a.name} className="ws-item">
+                <div className="ws-shots">{a.previews.map((p, i) => <img key={i} src={p} alt="" loading="lazy" />)}</div>
+                <div className="ws-body">
+                  <div className="row"><b>{a.title}</b><span className="tb-chip">{a.kind}</span><span className="tb-chip ghost">{a.name}</span><span className="spacer" /><button className="ghost small" onClick={async () => confirm(`Remove the add-on ${a.title}?`) && (await run(call('addons:remove', a.name)), loadShop())}>Remove</button></div>
+                  <p>{a.what}</p>
+                  <p className="muted">{a.usage}</p>
+                  {a.needs && !/^nothing/i.test(a.needs) && <p className="muted">Needs: {a.needs}</p>}
+                  {a.matches && <p className="muted">Against the reference: {a.matches}</p>}
+                  {a.from && <p className="muted">From “{a.from.reel}” at {a.from.at}s</p>}
+                  {a.reference && <img className="ws-strip" src={a.reference} alt="Reference strip" loading="lazy" />}
+                </div>
+              </div>
+            ))}
+          </div>
+          {shop.gaps.length > 0 && <h4 className="ws-h">Found in your reels, not built yet {shop.gaps.length}</h4>}
+          <div className="ws-list">
+            {shop.gaps.map((g) => (
+              <div key={g.key} className="ws-item">
+                <div className="ws-body">
+                  <div className="row"><b>{g.name}</b><span className="tb-chip">{g.kind}</span>{g.signature && <span className="tb-chip">signature</span>}<span className="spacer" /><button className="small" disabled={!!making} onClick={() => build({key: g.key, name: g.name})}>Build</button></div>
+                  <p>{g.what}</p>
+                  <p className="muted">Missing: {g.gap}</p>
+                  <p className="muted">From “{g.reel}” at {g.at}s</p>
+                  {g.strip && <img className="ws-strip" src={g.strip} alt="Six frames across the move" loading="lazy" />}
+                </div>
+              </div>
+            ))}
+          </div>
+          {!shop.addons.length && !shop.gaps.length && <Empty icon="chart" title="Nothing to build yet" text="When a reel shows a move the studio cannot make, it appears here and the Toolsmith builds it." />}
+        </div>
+      )}
       {view === 'styles' && !styles.length && !busy && <Empty icon="image" title="No style references yet" text="Add screenshots of a font, a text treatment or an effect you want. Each becomes a card with a recipe, and the agents see the image itself." />}
       {view === 'styles' && (
         <div className="tb-styles">
@@ -416,7 +485,7 @@ function Taste({run, toast}: {run: Run; toast: Toast}) {
         </details>
       )}
 
-      {adding && <AddReels busy={!!busy} failed={failed} run={run} onClose={() => setAdding(false)} start={view} onQueued={(n, what) => (setBusy({step: `Queued ${n} ${what}${n === 1 ? '' : 's'}`}), setView(what === 'image' ? 'styles' : 'reels'), setAdding(false))} />}
+      {adding && <AddReels busy={!!busy} failed={failed} run={run} onClose={() => setAdding(false)} start={view === 'styles' ? 'styles' : 'reels'} onQueued={(n, what) => (setBusy({step: `Queued ${n} ${what}${n === 1 ? '' : 's'}`}), setView(what === 'image' ? 'styles' : 'reels'), setAdding(false))} />}
       {view === 'styles' && sidx >= 0 && (
         <StyleModal
           card={shownStyles[sidx]}
@@ -675,6 +744,27 @@ function ReelModal({card: c, onClose, onPrev, onNext, onTier, onRemove}: {card: 
           )}
 
           <section className="tb-sec tb-why"><h4>Why it works</h4><p>{c.whyItWorks}</p></section>
+          {c.type && (
+            <section className="tb-sec"><h4>Type</h4>
+              <p>{c.type.rules}</p>
+              <div className="tb-meta">{c.type.faces.map((f, i) => <span key={i} className="tb-chip" title={f.look}>{f.role}: {f.closest}</span>)}</div>
+              {c.playfulness && <p className="muted">{c.playfulness}</p>}
+            </section>
+          )}
+          {!!c.moves?.length && (
+            <section className="tb-sec"><h4>Moves {c.moves.length}</h4>
+              <div className="tb-moves">
+                {c.moves.map((m, i) => (
+                  <details key={i} className={m.gap ? 'gap' : ''}>
+                    <summary><em>{m.at}s</em><span className="tb-chip ghost">{m.kind}</span><b>{m.name}</b>{m.signature && <span className="tb-chip">signature</span>}{m.gap && <span className="tb-chip">not built yet</span>}</summary>
+                    <p>{m.what}</p>
+                    <p className="muted">How: {m.how}</p>
+                    <p className="muted">{m.gap ? `Missing: ${m.gap}` : `Build: ${m.build}`}</p>
+                  </details>
+                ))}
+              </div>
+            </section>
+          )}
 
           {c.script && c.script.length > 0 && (
             <details className="tb-sec"><summary><h4>Script</h4></summary>{c.script.map((l, i) => <p key={i} className="small"><span className="tb-mono">{l.at}s</span> {l.text}</p>)}</details>

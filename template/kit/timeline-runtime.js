@@ -371,10 +371,12 @@
     }
     // blank: the subject as one flat colour on a plain background
     var id = 'blank-' + c.id;
+    var bloom = '';
+    if (f.glow) { var bc = f.fill || '#ffffff', br = height * 0.012 * f.glow * ramp; bloom = ' drop-shadow(0 0 ' + br * 0.6 + 'px ' + bc + ') drop-shadow(0 0 ' + br * 2 + 'px ' + bc + ') drop-shadow(0 0 ' + br * 6 + 'px ' + bc + 'aa)'; }
     return {
-      filter: 'url(#' + id + ')' + (f.outline ? ' drop-shadow(0 0 3px ' + (f.fill === '#000000' || !f.fill ? '#fff' : '#000') + ')' : ''),
+      filter: 'url(#' + id + ')' + bloom + (f.outline ? ' drop-shadow(0 0 3px ' + (f.fill === '#000000' || !f.fill ? '#fff' : '#000') + ')' : ''),
       defs: '<svg style="position:absolute;width:0;height:0"><filter id="' + id + '" color-interpolation-filters="sRGB"><feFlood flood-color="' + (f.fill || '#ffffff') + '"/><feComposite in2="SourceAlpha" operator="in"/></filter></svg>',
-      underlay: '<div style="' + fill + 'background:' + (f.bg || '#000000') + '"></div>',
+      underlay: f.bg === 'none' ? (f.glow ? '<div style="' + fill + 'background:#000;opacity:' + 0.25 * ramp + '"></div>' : '') : '<div style="' + fill + 'background:' + (f.bg || '#000000') + '"></div>',
     };
   }
 
@@ -450,7 +452,7 @@
     var ink = c.captionColor || '#fff';
     var marks = {};
     (c.highlight || []).forEach(function (h) { marks[clean(h)] = 1; });
-    var max = style === 'karaoke' || style === 'minimal' ? 6 : style === 'stack' ? 2 : 3;
+    var max = style === 'karaoke' || style === 'minimal' ? 6 : style === 'editorial' ? 5 : style === 'keyword' ? 4 : style === 'stack' ? 2 : 3;
     var pages = pagesOf(c.words || [], max, fps);
     var i = -1;
     for (var k = 0; k < pages.length; k++) {
@@ -461,7 +463,9 @@
     if (i < 0) return '';
     var page = pages[i];
     var enter = spring(f - (page[0].start - 2), fps, {damping: 13, stiffness: 220, mass: 0.5});
-    var fs = Math.round((c.captionSize || width * (style === 'minimal' ? 0.052 : style === 'karaoke' ? 0.06 : style === 'stack' ? 0.1 : 0.082)) * (c.captionScale || 1));
+    var quiet = style === 'editorial' || style === 'keyword';
+    var serif = font(c.captionSerif || 'Instrument Serif');
+    var fs = Math.round((c.captionSize || width * (style === 'editorial' ? 0.05 : style === 'keyword' ? 0.092 : style === 'minimal' ? 0.052 : style === 'karaoke' ? 0.06 : style === 'stack' ? 0.1 : 0.082)) * (c.captionScale || 1));
     var box = c.captionBg && c.captionBg !== 'none' ? c.captionBg : '';
     var outline = Math.max(3, fs * 0.075) + 'px';
     var word = function (w) {
@@ -469,22 +473,37 @@
       var pop = spring(f - w.start + 1, fps, {damping: 10, stiffness: 300, mass: 0.4});
       var base = 'display:inline-block;margin:0 ' + fs * 0.07 + 'px;white-space:pre;';
       if (style === 'boxed') return '<span style="' + base + 'padding:0 ' + fs * 0.18 + 'px;border-radius:' + fs * 0.18 + 'px;background:' + (active ? (isMark ? acc2 : acc) : 'transparent') + ';color:' + ink + ';transform:scale(' + (active ? 1 + 0.06 * pop : 1) + ');opacity:' + (said ? 1 : 0) + '">' + esc(w.text) + '</span>';
+      // editorial: a calm sans line that appears word by word; the key words switch to an italic serif, a size up
+      if (style === 'editorial') {
+        var on = spring(f - w.start + 1, fps, {damping: 16, stiffness: 240, mass: 0.4});
+        return '<span style="' + base + 'opacity:' + (said ? Math.min(1, on * 1.4) : 0) + ';transform:translateY(' + (said ? (1 - on) * fs * 0.18 : fs * 0.18) + 'px);filter:blur(' + (said ? ((1 - Math.min(1, on)) * fs * 0.12).toFixed(2) : 0) + 'px);' + (isMark ? 'font-family:' + serif + ';font-style:italic;font-weight:400;font-size:1.34em;line-height:0.8;letter-spacing:-0.01em;color:' + (c.captionAccent || ink) + ';' : 'color:' + ink + ';') + '">' + esc(w.text) + '</span>';
+      }
       if (style === 'karaoke' || style === 'minimal') return '<span style="' + base + 'color:' + (isMark && said ? acc : ink) + ';opacity:' + (active ? 1 : said ? 0.92 : 0.45) + '">' + esc(w.text) + '</span>';
       return '<span style="' + base + 'color:' + (active || isMark ? (isMark ? acc2 : acc) : ink) + ';opacity:' + (said ? 1 : 0) + ';transform:translateY(' + (said ? (1 - pop) * fs * 0.25 : fs * 0.25) + 'px) scale(' + (active ? 1.06 + 0.06 * (1 - pop) : 1) + ')">' + esc(w.text) + '</span>';
     };
     var upper = style === 'pop' || style === 'stack';
-    var stroke = c.captionStroke !== false;
-    var fam = c.captionFont ? font(c.captionFont) : style === 'minimal' || style === 'karaoke' ? th.sans : th.display;
+    var stroke = c.captionStroke !== false && !quiet;
+    var fam = c.captionFont ? font(c.captionFont) : quiet ? font('Inter Tight') : style === 'minimal' || style === 'karaoke' ? th.sans : th.display;
     var css = 'position:absolute;left:7%;right:7%;top:' + (c.captionY == null ? 0.7 : c.captionY) * 100 + '%;';
     if (box) css += 'left:50%;right:auto;width:max-content;max-width:86%;background:' + box + ';padding:' + fs * 0.12 + 'px ' + fs * 0.32 + 'px;border-radius:' + fs * 0.22 + 'px;';
     css += 'transform:' + (box ? 'translateX(-50%) ' : '') + 'translateY(-50%) scale(' + (style === 'minimal' ? 1 : interp(enter, [0, 1], [0.86, 1])) + ');opacity:' + Math.min(1, enter * 2) + ';text-align:center;';
-    css += 'font-family:' + fam + ';font-weight:' + (style === 'minimal' ? 600 : 900) + ';font-size:' + fs + 'px;line-height:' + (style === 'stack' ? 0.95 : 1.12) + ';letter-spacing:' + (upper ? '-0.01em' : '-0.005em') + ';' + (upper ? 'text-transform:uppercase;' : '');
+    css += 'font-family:' + fam + ';font-weight:' + (style === 'keyword' ? 700 : style === 'editorial' ? 500 : style === 'minimal' ? 600 : 900) + ';font-size:' + fs + 'px;line-height:' + (style === 'stack' ? 0.95 : 1.12) + ';letter-spacing:' + (quiet ? '-0.03em' : upper ? '-0.01em' : '-0.005em') + ';' + (upper ? 'text-transform:uppercase;' : '');
     var glow = Math.max(0, Math.min(1, +c.captionGlow || 0));
     if (glow) stroke = false;
     if (c.captionFocus) { var soft = (1 - Math.min(1, enter)) * fs * 0.22; if (soft > 0.3) css += 'filter:blur(' + soft.toFixed(2) + 'px);'; }
     if (stroke && !box && style !== 'minimal' && style !== 'boxed') css += '-webkit-text-stroke:' + outline + ' #000;';
-    css += 'paint-order:stroke fill;text-shadow:' + (glow ? haloOf(c.captionGlowColor || ink, fs, glow) : !stroke || box ? 'none' : style === 'minimal' ? '0 2px 18px rgba(0,0,0,.65)' : '0 ' + fs * 0.06 + 'px ' + fs * 0.22 + 'px rgba(0,0,0,.55)') + ';';
-    var inner = style === 'stack' ? page.map(function (w) { return '<div>' + word(w) + '</div>'; }).join('') : page.map(word).join(' ');
+    css += 'paint-order:stroke fill;text-shadow:' + (glow ? haloOf(c.captionGlowColor || ink, fs, glow) : quiet && !box ? '0 1px ' + (fs * 0.3).toFixed(1) + 'px rgba(0,0,0,.5), 0 0 ' + (fs * 0.5).toFixed(1) + 'px rgba(255,255,255,.18)' : !stroke || box ? 'none' : style === 'minimal' ? '0 2px 18px rgba(0,0,0,.65)' : '0 ' + fs * 0.06 + 'px ' + fs * 0.22 + 'px rgba(0,0,0,.55)') + ';';
+    var inner;
+    if (style === 'keyword') {
+      // the key word carries the weight; the connector words sit small, light and italic just above it
+      var keyI = -1;
+      page.forEach(function (w, n) { if (marks[clean(w.text)] && keyI < 0) keyI = n; });
+      if (keyI < 0) keyI = page.reduce(function (b, w, n) { return w.text.length >= page[b].text.length ? n : b; }, 0);
+      var vis = function (w) { var on = spring(f - w.start + 1, fps, {damping: 15, stiffness: 230, mass: 0.4}); return 'opacity:' + (f >= w.start - 1 ? Math.min(1, on * 1.4) : 0) + ';filter:blur(' + (f >= w.start - 1 ? ((1 - Math.min(1, on)) * fs * 0.1).toFixed(2) : 0) + 'px);'; };
+      var small = page.filter(function (_, n) { return n !== keyI; }).map(function (w) { return '<span style="display:inline-block;margin:0 0.12em;' + vis(w) + '">' + esc(w.text) + '</span>'; }).join('');
+      inner = (small ? '<div style="font-size:0.36em;font-weight:400;font-style:italic;letter-spacing:-0.01em;line-height:1.3;opacity:.92;color:' + ink + '">' + small + '</div>' : '') +
+        '<div style="' + vis(page[keyI]) + 'color:' + (c.captionAccent || ink) + ';">' + esc(page[keyI].text.replace(/[.,!?;:]+$/, '')) + '</div>';
+    } else inner = style === 'stack' ? page.map(function (w) { return '<div>' + word(w) + '</div>'; }).join('') : page.map(word).join(' ');
     return '<div' + (boxId ? ' data-clip-box="' + boxId + '"' : '') + ' style="' + css + '">' + inner + '</div>';
   }
 

@@ -29,6 +29,7 @@ import {ensureStrip} from '../core/strips.mjs';
 import {makingOf, savePlaybook} from '../core/makingof.mjs';
 import {Earshot} from '../core/earshot.mjs';
 import * as TB from '../core/taste.mjs';
+import * as AD from '../core/addons.mjs';
 // one local Earshot process for the whole app (its listening models load once)
 const earshot = new Earshot();
 
@@ -48,6 +49,7 @@ let studio;
 let preview;
 let thumbsStarted = false;
 let tasteRun = null;
+let addonRun = null;
 const spaceRuns = new Set(); // Scout runs started from the Space (no project open)
 const inflight = new Set(); // IPC jobs still running (agent runs, exports, imports)
 let quitting = false;
@@ -428,6 +430,51 @@ const handlers = {
   'taste:targets': (niche) => TB.nicheTargets(TB.readCards(), niche || undefined),
   'taste:tier': ({id, tier} = {}) => TB.compact(TB.setTier(String(id), tier ?? null)),
   'taste:remove': (id) => TB.removeCard(String(id)),
+  // ---- the workshop: moves found in the reels, and the add-ons the Toolsmith built from them ----
+  'addons:list': () => {
+    const img = (f) => (fs.existsSync(f) ? `data:image/jpeg;base64,${fs.readFileSync(f).toString('base64')}` : null);
+    const cards = TB.readCards();
+    const addons = AD.readAddons();
+    return {
+      busy: !!addonRun,
+      addons: addons.map((a) => ({...a, previews: a.previews.map((p) => img(AD.previewFile(a.name, p))).filter(Boolean), reference: a.reference ? img(AD.previewFile(a.name, a.reference)) : null})),
+      gaps: AD.openGaps(cards, addons).slice(0, 40).map((g) => {
+        const card = cards.find((c) => c.title === g.reel);
+        const m = card?.moves?.find((x) => x.at === g.at && x.name === g.name);
+        return {key: AD.gapKey(g), reel: g.reel, at: g.at, kind: g.kind, name: g.name, what: g.what, gap: g.gap, signature: !!m?.signature, strip: m?.strip ? img(TB.stripFile(card.id, m.strip)) : null};
+      }),
+      moves: cards.reduce((n, c) => n + (c.moves?.length ?? 0), 0),
+      studied: cards.filter((c) => c.moves?.length).length, reels: TB.reelsOf(cards).length,
+    };
+  },
+  'addons:remove': (name) => AD.removeAddon(String(name)),
+  'addons:stop': () => (addonRun?.abort(), true),
+  // build one gap (by key), a move described in words, or the most wanted open gaps
+  'addons:build': async ({key, name, what, top} = {}) => {
+    if (addonRun) throw new Error('The workshop is already building: wait for it or stop it');
+    const s = readSettings();
+    const abortController = new AbortController();
+    addonRun = abortController;
+    const auth = await readAuth();
+    const model = s.models.builder ?? ROLE_MODELS.builder;
+    const onEvent = (e) => send('addons', e);
+    let job;
+    if (key || what) {
+      const cards = TB.readCards();
+      const g = key ? AD.openGaps(cards).find((x) => AD.gapKey(x) === key) : null;
+      if (key && !g) throw ((addonRun = null), new Error('That move is no longer in the list'));
+      const card = g && cards.find((c) => c.title === g.reel);
+      const m = card?.moves?.find((x) => x.at === g.at && x.name === g.name);
+      const move = g ? {...g, ...(m ?? {}), reel: g.reel, strip: m?.strip ? TB.stripFile(card.id, m.strip) : null} : {name: String(name || what).slice(0, 60), what: String(what)};
+      onEvent({type: 'start', name: move.name});
+      job = AD.buildAddon({move, auth, model, abortController, say: (text) => onEvent({type: 'step', name: move.name, text})}).then((a) => (onEvent({type: 'done', name: a.name, title: a.title}), {built: [a.name], failed: []}), (err) => (onEvent({type: 'error', name: move.name, text: err.message}), {built: [], failed: [{name: move.name, error: err.message}]}));
+    } else job = AD.buildFromGaps({limit: Math.max(1, Math.min(5, top ?? 3)), auth, model, onEvent, abortController});
+    logAction({project: null, agent: 'Toolsmith', role: 'builder', kind: 'note', detail: key || what ? 'Building an add-on' : 'Building add-ons for the most wanted moves'});
+    job.then((r) => (send('addons', {type: 'finished', ...r}), logAction({project: null, agent: 'Toolsmith', role: 'builder', kind: 'done', detail: `Built ${r.built.length} add-on${r.built.length === 1 ? '' : 's'}${r.failed.length ? `, ${r.failed.length} failed` : ''}`})))
+      .catch((err) => send('addons', {type: 'error', text: err.message}))
+      .finally(() => (addonRun = null));
+    return {started: true};
+  },
   // links pasted, or a file (Instagram's data export JSON/HTML, a list): every reel link in it is studied in turn
   'taste:ingest': async ({text, pick, tier, note, cookies} = {}) => {
     if (tasteRun) throw new Error('Reels are already being studied: wait for that batch or stop it');
@@ -445,7 +492,18 @@ const handlers = {
     tasteRun = abortController;
     logAction({project: null, agent: 'Taste Base', role: 'scout', kind: 'note', detail: `Studying ${urls.length} reels`});
     TB.ingest(urls, {tier: tier ?? null, note, auth: await readAuth(), model: s.models.scout ?? ROLE_MODELS.scout, abortController, cookiesFrom: cookies || undefined, onEvent: (e) => send('taste', e)})
-      .then((r) => (send('taste', {type: 'finished', ...r}), logAction({project: null, agent: 'Taste Base', role: 'scout', kind: 'done', detail: `Studied ${r.studied.length}, skipped ${r.skipped}, failed ${r.failed.length}`})))
+      .then(async (r) => {
+        send('taste', {type: 'finished', ...r});
+        logAction({project: null, agent: 'Taste Base', role: 'scout', kind: 'done', detail: `Studied ${r.studied.length}, skipped ${r.skipped}, failed ${r.failed.length}`});
+        // new reels may show moves the studio cannot make: the Toolsmith builds the most wanted ones right away
+        if (r.studied.length && !addonRun && readSettings().autoAddons !== false && AD.openGaps().some((g) => g.weight >= 2)) {
+          const ac = new AbortController();
+          addonRun = ac;
+          AD.buildFromGaps({limit: 2, auth: await readAuth(), model: s.models.builder ?? ROLE_MODELS.builder, abortController: ac, onEvent: (e) => send('addons', e)})
+            .then((b) => send('addons', {type: 'finished', ...b}), (err) => send('addons', {type: 'error', text: err.message}))
+            .finally(() => (addonRun = null));
+        }
+      })
       .catch((err) => send('taste', {type: 'error', text: err.message}))
       .finally(() => (spaceRuns.delete(abortController), (tasteRun = null)));
     return {queued: urls.length};

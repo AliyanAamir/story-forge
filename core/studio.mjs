@@ -37,6 +37,7 @@ import {EARSHOT_RULES, KIND_QUERY} from './earshot.mjs';
 import * as SP from './soundpass.mjs';
 import * as MF from './musicfit.mjs';
 import * as TB from './taste.mjs';
+import * as AD from './addons.mjs';
 import * as CR from './critic.mjs';
 import * as SY from './story.mjs';
 import * as IM from './images.mjs';
@@ -47,6 +48,7 @@ import {cleanMetadata} from './clean.mjs';
 import {matteClip} from './matte.mjs';
 import * as FT from './footage.mjs';
 import * as MK from './motionkeys.mjs';
+import {trackHead, smoothPath} from './track.mjs';
 import * as GR from './grade.mjs';
 import {renderClipFrames, renderProject, exportStill, renderStills} from './render.mjs';
 import * as Mig from './migrate.mjs';
@@ -1231,7 +1233,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       if (refs.length) this.update(agent, {type: 'text', text: `Looking at ${refs.length} Taste Base reference${refs.length > 1 ? 's' : ''}: ${refs.map((r) => r.label.match(/"([^"]+)"/)?.[1] ?? 'reference').join(', ')}`});
     } catch {}
     try {
-      const run = (extraNotes) => this.drive(agent, worker({...this.common(agent, `${shot.brief}\n${notes ?? ''}`), model: agent.model, rules: this.rules[agent.role], style, shot: {...shot, durationInFrames: clip?.duration ?? shot.durationInFrames}, fps, width, height, notes: [notes, extraNotes].filter(Boolean).join('\n\n'), assets: [...assets, ...this.characterAssets(assets)], refs, mcpServers: {scene: look.server}, mcpTools: look.names}));
+      const run = (extraNotes) => this.drive(agent, worker({...this.common(agent, `${shot.brief}\n${notes ?? ''}`), model: agent.model, rules: this.rules[agent.role], style, shot: {...shot, durationInFrames: clip?.duration ?? shot.durationInFrames}, fps, width, height, notes: [notes, extraNotes, AD.addonNotes(`${shot.brief}\n${notes ?? ''}`)].filter(Boolean).join('\n\n'), assets: [...assets, ...this.characterAssets(assets)], refs, mcpServers: {scene: look.server}, mcpTools: look.names}));
       await run();
       await this.sceneFootage({only: shot.clipId, say: (text) => this.update(agent, {type: 'text', text})}).catch(() => {});
       // a scene that breaks the render contract breaks the preview and export: send it straight back once
@@ -1418,8 +1420,8 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         if (withSfx) for (const c of cuts) if (CUT_SFX[c.type]) sounds.push(await placeSfx(CUT_SFX[c.type], c.frame, c.type === 'flash' ? 0.45 : 0.32));
         return {transitions: cuts.filter((c) => c.type !== 'punch').map((c) => `${c.type} at ${(c.frame / fps()).toFixed(2)}s`), punchIns: cuts.filter((c) => c.type === 'punch').length, sfxClips: sounds.length};
       })),
-      tool('add_captions', 'Word-by-word captions for everything spoken on the timeline, exactly as said and timed to each word (from the transcripts). Replaces earlier captions. Styles: pop (bold viral, the spoken word lifts in the accent colour), karaoke (sentence, spoken words light up), boxed (accent box behind the spoken word), stack (1-2 huge words), minimal (clean sentence case). y = vertical centre as a fraction of the height (0.68-0.75 for vertical video clears the face and the platform UI).', {
-        style: z.enum(['pop', 'karaoke', 'boxed', 'stack', 'minimal']).optional(), highlight: z.array(z.string()).optional().describe('Key words always shown in the second accent colour'), y: z.number().min(0.1).max(0.9).optional(),
+      tool('add_captions', 'Word-by-word captions for everything spoken on the timeline, exactly as said and timed to each word (from the transcripts). Replaces earlier captions. Styles: pop (bold viral, the spoken word lifts in the accent colour), karaoke (sentence, spoken words light up), boxed (accent box behind the spoken word), stack (1-2 huge words), minimal (clean sentence case), editorial (the look of the saved reels: a small calm sans line appearing word by word, with the highlight words switched to italic serif; give 1-2 highlight words per sentence), keyword (one heavy key word with the small light-italic connector words above it; place it near the head of the speaker with y 0.2-0.3). Prefer editorial or keyword for talking heads unless the brief asks for loud captions. y = vertical centre as a fraction of the height (0.68-0.75 for vertical video clears the face and the platform UI).', {
+        style: z.enum(['pop', 'karaoke', 'boxed', 'stack', 'minimal', 'editorial', 'keyword']).optional(), highlight: z.array(z.string()).optional().describe('Key words always shown in the second accent colour'), y: z.number().min(0.1).max(0.9).optional(),
         font: z.string().optional().describe('Caption font from the font guide, matching the video\'s mood (default: the theme display font)'),
         glow: z.number().min(0).max(1).optional().describe('A soft bloom of light around the words instead of the black outline (0.5-0.8 reads as lit type; best with minimal or karaoke)'), focus: z.boolean().optional().describe('Each line pulls into focus like a lens as it arrives'),
       }, guard(async ({style = 'pop', highlight = [], y = 0.7, font, glow, focus}) => {
@@ -1444,7 +1446,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       tool('edit_captions', 'Fix the words inside the captions without re-transcribing: correct misheard words or names (e.g. find "AHS" replace "AI", find "GenVis" replace "ZENVEUS"), merge or split words, remove a word (replace with ""), and stretch words too short to read. A replacement keeps the timing of the words it replaces. find matches a word or a phrase, case and punctuation ignored; near (seconds on the timeline) picks one hit when the word appears more than once, all=true changes every hit. min_word_seconds makes short words stay on screen at least that long, using the pause after them. list=true returns the caption lines with their times (to check spellings first). Also set highlight words, style or height here without rebuilding.', {
         replacements: z.array(z.object({find: z.string().min(1), replace: z.string(), near: z.number().min(0).optional(), all: z.boolean().optional()})).max(60).optional(),
         min_word_seconds: z.number().min(0).max(1.5).optional(), list: z.boolean().optional(),
-        highlight: z.array(z.string()).optional(), style: z.enum(['pop', 'karaoke', 'boxed', 'stack', 'minimal']).optional(), y: z.number().min(0.05).max(0.95).optional(), font: z.string().optional().describe('Caption font'), glow: z.number().min(0).max(1).optional().describe('Soft light around the words (0 turns it off)'), focus: z.boolean().optional().describe('Lines pull into focus as they arrive'), color: z.string().optional().describe('Words colour #rrggbb'), accent: z.string().optional().describe('Spoken/highlight word colour #rrggbb'), box: z.boolean().optional().describe('A box behind the caption line'), id: z.string().optional().describe('Captions clip id (default: the first captions clip)'),
+        highlight: z.array(z.string()).optional(), style: z.enum(['pop', 'karaoke', 'boxed', 'stack', 'minimal', 'editorial', 'keyword']).optional(), y: z.number().min(0.05).max(0.95).optional(), font: z.string().optional().describe('Caption font'), glow: z.number().min(0).max(1).optional().describe('Soft light around the words (0 turns it off)'), focus: z.boolean().optional().describe('Lines pull into focus as they arrive'), color: z.string().optional().describe('Words colour #rrggbb'), accent: z.string().optional().describe('Spoken/highlight word colour #rrggbb'), box: z.boolean().optional().describe('A box behind the caption line'), id: z.string().optional().describe('Captions clip id (default: the first captions clip)'),
       }, guard(async ({replacements = [], min_word_seconds, list, highlight, style, y, font, color, accent, box, id, glow, focus}) => {
         const c = this.project.clips.find((x) => x.type === 'captions' && (!id || x.id === id));
         if (!c) throw new Error('No captions on the timeline: call add_captions first');
@@ -1739,6 +1741,62 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         gesture('update', id, place(id));
         const live = this.project.clips.find((x) => x.id === id);
         return {ramp: live.ramp, averageSpeed: live.speed};
+      })),
+      tool('slow_pan', `Slow-motion pan: the shot is slowed to real slow motion (in-between frames are blended, so it glides instead of stuttering) while the camera slides across it at one steady speed. The premium b-roll look: a product, hands at work, a walk, a turn of the head, a reveal held on a line that matters. The clip keeps its place and length on the timeline and plays less of its source, starting from the same source frame. rate 0.2-0.8 (default 0.4; lower = slower), direction the camera travels: ${Object.keys(MK.PANS).join(', ')}, amount 0.03-0.2 of the frame (default 0.08), push = extra zoom gained over the move (0-0.2, default 0.03). The clip loses its own sound (slow motion has none): use it on b-roll and on moments between lines, never across a spoken line; 1-4 s per use, a few times per video. It writes keyframes, so animate_clip can refine the move. quality "best" synthesises the in-between frames from motion (sharper on fast movement, but minutes per second of footage: only for a 1-2 s hero moment).`, {
+        id: z.string(), quality: z.enum(['fast', 'best']).optional(), rate: z.number().min(0.2).max(0.8).optional(), direction: z.enum(Object.keys(MK.PANS)).optional(),
+        amount: z.number().min(0.03).max(0.2).optional(), push: z.number().min(0).max(0.2).optional(),
+        ease: z.number().int().min(0).max(45).optional().describe('Frames over which the shot eases from real speed down into slow motion, and back up at the end (default 14; 0 = slow from the first frame)'),
+      }, guard(async ({id, rate = 0.4, direction = 'right', amount = 0.08, push = 0.03, quality = 'fast', ease = 14}) => {
+        const c = this.project.clips.find((x) => x.id === id);
+        if (!c) throw new Error(`No clip ${id}`);
+        if (c.type !== 'video' || c.alpha) throw new Error('slow_pan works on video footage');
+        if (this.project.clips.some((x) => x.matteOf === id)) throw new Error('This clip has a cut-out subject layer, which cannot follow slow motion. Delete the cut-out first.');
+        if (c.duration > 8 * this.project.fps) throw new Error('Slow motion is for short moments: trim the clip to 8 s or less first');
+        focus(id);
+        const fps = this.project.fps;
+        this.update(agent, {type: 'text', text: `Making real slow motion for ${id} (${(c.duration / fps).toFixed(1)} s at ${rate}x)…`});
+        const name = `slow_${path.basename(c.src).replace(/\.\w+$/, '').replace(/[^\w-]+/g, '_').slice(0, 40)}_${c.trimBefore ?? 0}_${c.duration}_${Math.round(rate * 100)}_${ease}${quality === 'best' ? '_best' : ''}`;
+        const ramp = ease > 0 ? MK.easedSlowRamp(c.duration, rate, ease) : null;
+        const m = await P.slowMotion(this.dir, c.src, {from: (c.trimBefore ?? 0) / fps, seconds: ((ramp ? MK.sourceFrames({ramp}, c.duration) : c.duration) * rate) / fps + 0.3, rate, fps, name, best: quality === 'best'});
+        const keys = MK.panKeys({direction, duration: c.duration, width: this.project.width, height: this.project.height, amount, push});
+        edit(`slow-motion pan on ${id}`, (p) => T.updateClip({...p, media: p.media.some((x) => x.src === m.src) ? p.media : [...p.media, m], clips: p.clips.map((x) => (x.id === id ? {...x, sourceDuration: Math.round(m.duration * fps)} : x))}, id, {src: m.src, trimBefore: 0, muted: true, keys, ...(ramp ? {ramp} : {speed: 1})}));
+        gesture('update', id, place(id));
+        return {src: m.src, keys, note: 'The clip is now silent slow motion; the original footage is still in the bin.'};
+      })),
+      tool('follow_subject', `The camera follows the person: the studio finds their head in every frame of the shot and the frame travels with it, slowly and without jitter, like an operator keeping them framed (a lean, a turn, a step, a glance that moves the head). The picture is held a little tight (zoom, default 1.22, with a slow push over the shot) and the head is kept at target [x, y] as 0-1 of the frame (default [0.5, 0.4]; use [0.35, 0.4] or [0.65, 0.4] to hold them to one side and leave room for type). amount 0.3-1 is how much of the movement the camera takes (default 0.85; lower lets them move a little in frame). slow: a rate 0.2-0.8 also turns the shot into real slow motion, eased down from real speed over ease frames and back up at the end, so nothing snaps: this is the slow-motion follow, for a held moment between lines (the clip loses its sound, 1-4 s). Without slow the clip keeps its speed and sound, so it can run under speech. It writes keyframes (it replaces the clip's keyframes). Slow on first use: the person is found frame by frame.`, {
+        id: z.string(), zoom: z.number().min(1.08).max(1.6).optional(), target: z.array(z.number().min(0.1).max(0.9)).length(2).optional(), amount: z.number().min(0.3).max(1).optional(),
+        slow: z.number().min(0.2).max(0.8).optional(), ease: z.number().int().min(0).max(45).optional(), smooth: z.number().min(0.1).max(1.5).optional().describe('Seconds the camera averages over (default 0.5; higher = lazier, calmer camera)'),
+      }, guard(async ({id, zoom = 1.22, target = [0.5, 0.4], amount = 0.85, slow, ease = 14, smooth = 0.5}) => {
+        const c = this.project.clips.find((x) => x.id === id);
+        if (!c) throw new Error(`No clip ${id}`);
+        if (c.type !== 'video' || c.alpha) throw new Error('follow_subject works on video footage');
+        if (c.ramp) throw new Error('Remove the speed ramp first (speed_ramp preset none)');
+        if (slow && this.project.clips.some((x) => x.matteOf === id)) throw new Error('This clip has a cut-out subject layer, which cannot follow slow motion. Delete the cut-out first.');
+        if (slow && c.duration > 8 * this.project.fps) throw new Error('Slow motion is for short moments: trim the clip to 8 s or less first');
+        if (c.duration > 30 * this.project.fps) throw new Error('Follow one shot at a time: 30 s or less');
+        focus(id);
+        const fps = this.project.fps, say = (text) => this.update(agent, {type: 'text', text});
+        const tr = await trackHead(this.dir, c, {fps, say});
+        const speed0 = c.speed ?? 1;
+        let points = tr.points, patch = {}, media = null;
+        if (slow) {
+          const ramp = ease > 0 ? MK.easedSlowRamp(c.duration, slow, ease) : null;
+          const used = (f) => (ramp ? MK.sourceFrames({ramp}, f) : f) * slow;
+          say(`Making real slow motion for ${id}…`);
+          const name = `slow_${path.basename(c.src).replace(/\.\w+$/, '').replace(/[^\w-]+/g, '_').slice(0, 40)}_${c.trimBefore ?? 0}_${c.duration}_${Math.round(slow * 100)}_${ease}f`;
+          media = await P.slowMotion(this.dir, c.src, {from: (c.trimBefore ?? 0) / fps, seconds: (used(c.duration) * speed0) / fps + 0.3, rate: slow / speed0, fps, name});
+          // the head path, re-timed to the slowed shot
+          const head = (f) => { const i = Math.min(tr.points.length - 1, Math.round(f / tr.every)); return tr.points[i]; };
+          points = [];
+          for (let f = 0; f < c.duration; f += 2) points.push({at: f, x: head(used(f)).x, y: head(used(f)).y});
+          patch = {src: media.src, trimBefore: 0, muted: true, ...(ramp ? {ramp} : {speed: 1})};
+        }
+        const step = slow ? 2 : tr.every;
+        const keys = MK.followKeys({points: smoothPath(points, Math.max(1, Math.round((smooth * fps) / step))), duration: c.duration, width: this.project.width, height: this.project.height, zoom, target, amount});
+        edit(`camera follows the subject on ${id}`, (p) => T.updateClip(media ? {...p, media: p.media.some((x) => x.src === media.src) ? p.media : [...p.media, media], clips: p.clips.map((x) => (x.id === id ? {...x, sourceDuration: Math.round(media.duration * fps)} : x))} : p, id, {...patch, keys, origin: [0.5, 0.5]}));
+        gesture('update', id, place(id));
+        const xs = tr.points.map((q) => q.x), ys = tr.points.map((q) => q.y);
+        return {keys: keys.length, headTravel: {x: +(Math.max(...xs) - Math.min(...xs)).toFixed(3), y: +(Math.max(...ys) - Math.min(...ys)).toFixed(3)}, ...(media && {src: media.src, note: 'The clip is now silent slow motion; the original footage is still in the bin.'})};
       })),
       tool('trim_clip', 'Move a clip edge to a timeline frame. start = new left edge, end = new right edge.', {id: z.string(), start: z.number().int().optional(), end: z.number().int().optional()}, guard(async ({id, ...edges}) => {
         focus(id);
@@ -2385,13 +2443,14 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         addFx(m, {type: 'aura', at: inClip(m, at, frames), frames, ...(color && {color}), ...(strength !== undefined && {strength}), ...(rays && {rays}), ...(dim !== undefined && {dim})});
         return {cutout: m.id, frames: [at, at + frames]};
       })),
-      tool('blank_frames', 'Blank character frames: for a few frames the character becomes a flat silhouette (one colour) on a plain background. A beat between an impact and a reveal, or on a drop. 2-8 frames, 1-2 times per video. Cuts the subject out first if needed.', {
-        clipId: z.string(), at: z.number().int().min(0), frames: z.number().int().min(1).max(12).optional().describe('Default 4'),
+      tool('blank_frames', 'The character as a silhouette: one flat colour in their exact shape. Three uses. (1) A blink: 2-8 frames on a plain background, between an impact and a reveal or on a drop. (2) A silhouette of light: fill #ffffff, glow 0.7-1, room "keep", held 0.4-1.5 s: the person becomes pure glowing light in the real room, then snaps back (a "wait" moment, a reveal). (3) An ink cut-out: fill #000000 on a designed plate (bg a paper or brand colour) held 1-3 s, so a scene with type, arcs or tracking marks can sit around the shape. Once per video each. Cuts the subject out first if needed.', {
+        clipId: z.string(), at: z.number().int().min(0), frames: z.number().int().min(1).max(90).optional().describe('Default 4'),
         fill: hex.optional().describe('Silhouette colour, default #ffffff'), bg: hex.optional().describe('Background colour, default #000000'), outline: z.boolean().optional(),
+        room: z.enum(['keep', 'replace']).optional().describe('keep: the real room stays behind the silhouette; replace (default): the plain bg colour'), glow: z.number().min(0).max(1).optional().describe('Light blooming off the silhouette'),
         subject: z.enum(['person', 'object']).optional(),
-      }, guard(async ({clipId, at, frames = 4, fill, bg, outline, subject = 'person'}) => {
+      }, guard(async ({clipId, at, frames = 4, fill, bg, outline, room, glow, subject = 'person'}) => {
         const m = await cutOut(clipAt(clipId), subject);
-        addFx(m, {type: 'blank', at: inClip(m, at, frames), frames, ...(fill && {fill}), ...(bg && {bg}), ...(outline && {outline})});
+        addFx(m, {type: 'blank', at: inClip(m, at, frames), frames, ...(fill && {fill}), ...(room === 'keep' ? {bg: 'none'} : bg && {bg}), ...(glow && {glow}), ...(outline && {outline})});
         return {cutout: m.id, frames: [at, at + frames]};
       })),
       tool('slide_between', 'A smooth slide into this clip from the clip right before it on the same track: slide (horizontal, both shots travel together), slide-up (vertical) or panel (the next shot slides in as an inset card, then opens to full frame). For related shots: a list, a sequence, before/after.', {
@@ -2466,23 +2525,60 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     }
   }
 
+  // The workshop for planners: build a move the studio lacks as an add-on, once, and use it from then on.
+  addonTools(agent, say = () => {}) {
+    const guard = (fn) => async (args) => {
+      try {
+        const r = await fn(args);
+        return {content: [{type: 'text', text: typeof r === 'string' ? r : JSON.stringify(r)}]};
+      } catch (err) {
+        return {content: [{type: 'text', text: `Error: ${err.message}`}], isError: true};
+      }
+    };
+    return [
+      tool('list_addons', 'The add-ons the studio has built from the user\'s reference reels (reusable scene blocks: what each shows, when to use it, what it needs on the timeline), and the moves found in the reels that are not built yet.', {query: z.string().max(300).optional()}, guard(async ({query}) => {
+        const addons = AD.readAddons();
+        return {addons: query ? AD.lookupAddons(addons, {query, k: 8}) : addons.map(AD.compactAddon), notBuiltYet: AD.openGaps(TB.readCards(), addons).slice(0, 8).map((g) => ({reel: g.reel, at: g.at, name: g.name, what: g.what, missing: g.gap}))};
+      })),
+      tool('create_addon', 'Have the Toolsmith build a move the studio cannot make yet as an add-on: a reusable scene block, written, checked against the render contract and compared with the reference frames, then saved for this and every later video. Use it when the plan needs a move from the reference reels that taste_lookup lists under canBeBuilt, or a move you can describe exactly and no block, add-on or tool covers. Takes a few minutes; at most two per video. Afterwards name the add-on in the scene brief that uses it.', {
+        reel: z.string().max(120).optional().describe('The reel the move comes from, as taste_lookup names it'), at: z.number().min(0).optional().describe('Its time in that reel, as listed'),
+        name: z.string().min(3).max(60).describe('2-5 words a designer would call the move'),
+        what: z.string().max(1200).optional().describe('Exactly what is on screen and how it moves (not needed when reel and at point at a listed move)'),
+        seconds: z.number().min(1.5).max(6).optional(),
+      }, guard(async ({reel, at, name, what, seconds}) => {
+        if ((this.addonsMade = (this.addonsMade ?? 0) + 1) > 2) throw new Error('Two add-ons were already built for this video: plan the rest with what exists');
+        const cards = TB.readCards();
+        const card = reel ? cards.find((c) => String(c.title).toLowerCase() === reel.toLowerCase()) : null;
+        const m = card?.moves?.filter((x) => at == null || Math.abs(x.at - at) < 0.6).sort((a, b) => (a.name === name ? -1 : 0) - (b.name === name ? -1 : 0))[0];
+        if (!m && !what) throw new Error('Describe the move in "what", or point at a listed move with reel and at');
+        const move = m ? {...m, reel: card.title, strip: m.strip ? TB.stripFile(card.id, m.strip) : null, name: m.name ?? name, ...(what && {build: what})} : {name, what};
+        say(`The Toolsmith is building "${move.name}"…`);
+        const a = await AD.buildAddon({move, seconds, auth: this.auth, model: this.models.builder ?? this.models.worker, abortController: this.abort, say});
+        return {built: AD.compactAddon(a), howClose: a.matches, next: `Name "${a.name}" in the brief of the scene that uses it.`};
+      })),
+    ];
+  }
+
   // The Taste Base for planners: exemplar reels (story card + craft) and the niche's target numbers.
   tasteTool(agent, say = () => {}) {
     return tool('taste_lookup', `${TB.TASTE_RULES} Returns exemplar reels (story spine, techniques, craft on beats, measured pacing) and the niche's targets, plus the user's style references (screenshots of fonts, text treatments and effects they want, each with a rebuild recipe). The stills and reference images come back as images you can see. Pass a style reference's recipe and image path into the briefs of the scenes that should look like it.`, {
       query: z.string().max(400).describe('The brief or what the footage is about, in words'),
       niche: z.string().max(40).optional(), archetype: z.enum(TB.ARCHETYPES).optional(), k: z.number().int().min(1).max(8).optional(),
       style: z.string().max(200).optional().describe('What look to find style references for, e.g. "chrome headline", "glitch transition", "serif italic captions"'),
-    }, guard(async ({query, niche, archetype, k = 5, style}) => {
+      kind: z.enum(TB.MOVE_KINDS).optional().describe('Only moves of this kind (transition, type, subject-effect, object, infographic, camera…)'),
+    }, guard(async ({query, niche, archetype, k = 5, style, kind}) => {
       const cards = TB.readCards();
       if (!cards.length) return {exemplars: [], styleRefs: [], note: 'The Taste Base is empty: the user has not added reference reels or images yet. Plan from the brief and the library.'};
       say(`Looking up ${niche ?? 'top'} reels in the Taste Base…`);
       const exemplars = TB.lookup(cards, {query, niche, archetype, k});
       const styleRefs = TB.lookupStyles(cards, {query: `${style ?? ''} ${query}`, k: 4});
-      const summary = {exemplars, styleRefs, targets: TB.nicheTargets(cards, niche ?? exemplars[0]?.niche), all: TB.nicheTargets(cards)};
+      const moves = TB.lookupMoves(cards, {query: `${style ?? ''} ${query}`, kind, k: kind ? 12 : 8});
+      const addons = AD.readAddons();
+      const summary = {exemplars, moves, addons: AD.lookupAddons(addons, {query: `${style ?? ''} ${query}`, k: 6}), canBeBuilt: AD.openGaps(cards, addons).slice(0, 5).map((g) => ({reel: g.reel, at: g.at, name: g.name, what: g.what})), typeProfile: TB.typeProfile(cards), moveMixPerReel: TB.moveMix(cards), styleRefs, targets: TB.nicheTargets(cards, niche ?? exemplars[0]?.niche), all: TB.nicheTargets(cards)};
       // the best exemplar's hook and payoff screenshots, then the style references, then other exemplars' stills
       const best = exemplars[0]?.frames ?? [];
       const key = [best.find((f) => /^hook/.test(f.label)), best.find((f) => /^payoff/.test(f.label))].filter(Boolean).map((f) => f.file);
-      const pics = [...new Set([...key, ...styleRefs.map((r) => r.image), ...exemplars.slice(key.length ? 1 : 0, 3).map((e) => e.thumb)])].filter(Boolean).slice(0, 8);
+      const pics = [...new Set([...key, ...moves.slice(0, 3).map((m) => m.strip), ...styleRefs.map((r) => r.image), ...exemplars.slice(key.length ? 1 : 0, 3).map((e) => e.thumb)])].filter(Boolean).slice(0, 8);
       const images = [];
       for (const f of pics) {
         try {
@@ -2792,6 +2888,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     ];
     tools.push(this.librarianTool(agent, say, (d) => (directions = [...directions, ...d])));
     tools.push(this.tasteTool(agent, say));
+    tools.push(...this.addonTools(agent, say));
     tools.push(this.storyTool(agent, say, (d) => (directions = [...directions, ...d]), allSrcs));
     tools.push(this.criticTool(agent, say));
     tools.push(...this.savers(agent));
@@ -2853,6 +2950,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       })),
       this.librarianTool(agent, say, (d) => (directions = [...directions, ...d])),
       this.tasteTool(agent, say),
+      ...this.addonTools(agent, say),
       this.storyTool(agent, say, (d) => (directions = [...directions, ...d]), allSrcs),
       this.criticTool(agent, say),
       tool('set_tasks', 'Publish or update the task board: every task with its owner and status. Call it after dividing the goal and again as tasks finish.', {

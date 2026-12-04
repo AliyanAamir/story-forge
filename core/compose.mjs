@@ -17,7 +17,7 @@ export const DEFAULT_THEME = {accent: '#FFD400', accent2: '#FF4D2E', bg: '#11111
 export function themeCss(theme = {}) {
   const t = {...DEFAULT_THEME, ...theme};
   const fam = (f) => `'${String(f).replace(/['"\\]/g, '')}', system-ui, sans-serif`;
-  return `:root{--sf-accent:${t.accent};--sf-accent2:${t.accent2};--sf-bg:${t.bg};--sf-surface:${t.surface};--sf-text:${t.text};--sf-muted:${t.muted};--sf-display:${fam(t.font)};--sf-sans:${fam(t.body)};--sf-mono:'JetBrains Mono', ui-monospace, monospace}\n`;
+  return `:root{--sf-accent:${t.accent};--sf-accent2:${t.accent2};--sf-bg:${t.bg};--sf-surface:${t.surface};--sf-text:${t.text};--sf-muted:${t.muted};--sf-display:${fam(t.font)};--sf-sans:${fam(t.body)};--sf-mono:'JetBrains Mono', ui-monospace, monospace;--sf-serif:'Instrument Serif', Georgia, serif}\n`;
 }
 
 // HyperFrames' WebGL shader transitions (@hyperframes/shader-transitions), used on the timeline as
@@ -90,7 +90,7 @@ function media(dir, p, t, c, role, roll, from, frames, opts, mounted, lead = 0) 
     }
     if (still) return `<img id="${mid}" class="clip" src="${attr(still)}" ${timed} ${box}>`;
     if (role !== 'main' && mediaStart < 0) return '';
-    const silent = role !== 'main' || c.alpha || t.muted || (c.volume ?? 1) === 0;
+    const silent = role !== 'main' || c.alpha || c.muted || t.muted || (c.volume ?? 1) === 0 || p.media?.some((m) => m.src === c.src && m.hasAudio === false);
     const lanes = ramp?.lanes ?? [];
     const sound = silent ? `muted${lanes.length ? ` data-automation="${attr(JSON.stringify({version: 1, lanes}))}"` : ''}` : `data-has-audio="true" ${audioAttrs(c, fps, lanes)}`;
     return `<video id="${mid}" class="clip" src="public/${attr(c.src)}" ${timed} data-media-start="${sec(mediaStart, fps)}"${speed !== 1 ? ` data-playback-rate="${speed}"` : ''} ${sound} playsinline ${box}></video>`;
@@ -134,7 +134,7 @@ function audioAttrs(c, fps, lanes = []) {
 // fonts.css for the project: every curated font (files under kit/fonts) and the user's own (public/fonts)
 export function fontsCss(manifest, userFonts = []) {
   const faces = [];
-  for (const [family, list] of Object.entries(manifest)) for (const {weight, file} of list) faces.push(`@font-face{font-family:"${family}";font-weight:${weight};font-style:normal;font-display:block;src:url("fonts/${file}") format("woff2")}`);
+  for (const [family, list] of Object.entries(manifest)) for (const {weight, file, style} of list) faces.push(`@font-face{font-family:"${family}";font-weight:${weight};font-style:${style ?? 'normal'};font-display:block;src:url("fonts/${file}") format("woff2")}`);
   for (const f of userFonts) faces.push(`@font-face{font-family:"${f.name}";font-display:block;src:url("../public/${f.file}")}`);
   return faces.join('\n') + '\n';
 }

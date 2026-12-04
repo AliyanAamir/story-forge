@@ -134,7 +134,7 @@ export function Inspector({clip: c, project, doOp, run, onDragHeader, onSwap, si
       {c.type === 'captions' && (
         <>
           <label className="field"><span>Style</span>
-            <select value={c.captionStyle ?? 'pop'} onChange={(e) => set({captionStyle: e.target.value})}>{['pop', 'karaoke', 'boxed', 'stack', 'minimal'].map((v) => <option key={v} value={v}>{v}</option>)}</select>
+            <select value={c.captionStyle ?? 'pop'} onChange={(e) => set({captionStyle: e.target.value})}>{['editorial', 'keyword', 'pop', 'karaoke', 'boxed', 'stack', 'minimal'].map((v) => <option key={v} value={v}>{v}</option>)}</select>
           </label>
           {slider('Height', c.captionY ?? 0.7, (v) => set({captionY: v}), 0.05, 0.95, 0.01)}
           <label className="field"><span>Font</span><FontSelect value={c.captionFont} empty="Theme font" onChange={(v) => set({captionFont: v})} /></label>

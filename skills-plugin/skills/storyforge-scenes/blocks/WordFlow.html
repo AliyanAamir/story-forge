@@ -1,0 +1,25 @@
+<template>
+  <!-- Words that flow past the speaker: an italic serif word lands first and holds, then the sentence streams along a
+       curve over the speaker's head, each word arriving from far (small, out of focus), passing through sharp, and
+       leaving soft. Transparent: sits over footage. Move the path points to curve around your speaker. -->
+  <style>
+    #root { position: absolute; inset: 0; color: #fff; }
+    #wordflow-first { position: absolute; left: 9%; top: 27%; margin: 0; font-family: var(--sf-serif); font-style: italic; font-weight: 400; font-size: 96px; letter-spacing: -0.01em; }
+    #wordflow-line { margin: 0; font-family: var(--sf-sans); font-weight: 700; font-size: 84px; letter-spacing: -0.03em; }
+  </style>
+  <div id="root" data-composition-id="WordFlow" data-width="1080" data-height="1920">
+    <p id="wordflow-first" class="sf-glowtype" style="--g: 0.5" data-sf-text="first">Wait,</p>
+    <p id="wordflow-line" class="sf-glowtype" style="--g: 0.45" data-sf-text="line">are these words flowing</p>
+  </div>
+  <script>
+    (function () {
+      const tl = sf.timeline();
+      sf.focus(tl, '#wordflow-first', {at: 0.05, dur: 0.5});
+      tl.to('#wordflow-first', {scale: 0.55, x: -30, y: 70, opacity: 0.55, filter: 'blur(3px)', duration: 0.6, ease: 'power2.inOut', transformOrigin: '0 50%'}, 0.85);
+      sf.flow(tl, '#wordflow-line', {at: 0.9, step: 0.26, life: 1.5, path: [[130, 660], [600, 400], [1040, 560]]});
+      tl.to('#wordflow-first', {opacity: 0, duration: 0.3}, 3.0);
+      tl.set({}, {}, 3.5);
+      sf.done('WordFlow', tl);
+    })();
+  </script>
+</template>

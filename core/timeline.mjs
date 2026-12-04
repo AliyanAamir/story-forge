@@ -72,7 +72,8 @@ function checkFx(clip) {
       if (!Number.isInteger(f.frames) || f.frames < 1 || f.frames > max) fail(`${f.type} fx.frames must be 1-${max}`);
       if ((f.type === 'aura' || f.type === 'blank') && !clip.alpha) fail(`${f.type} works on a subject cut-out clip (alpha); cut the subject out first`);
       if (f.style != null && !IMPACT_STYLES.includes(f.style)) fail(`impact style must be one of ${IMPACT_STYLES.join(', ')}`);
-      for (const k of ['color', 'fill', 'bg']) if (f[k] != null && !HEX.test(f[k])) fail(`fx.${k} must be a #rrggbb colour`);
+      for (const k of ['color', 'fill', 'bg']) if (f[k] != null && !HEX.test(f[k]) && !(k === 'bg' && f[k] === 'none')) fail(`fx.${k} must be a #rrggbb colour`);
+      if (f.glow != null && f.type === 'blank' && !(Number.isFinite(f.glow) && f.glow >= 0 && f.glow <= 1)) fail('fx.glow must be 0-1');
       for (const k of ['x', 'y', 'radius']) if (f[k] != null && !(Number.isFinite(f[k]) && f[k] >= 0 && f[k] <= 8000)) fail(`fx.${k} must be 0-8000 px`);
       if ((f.type === 'streak' && f.y == null) || (f.type === 'glow' && (f.x == null || f.y == null))) fail(`${f.type} needs its position (${f.type === 'streak' ? 'y' : 'x and y'}) in frame pixels`);
       if (f.amount != null && !(Number.isFinite(f.amount) && f.amount > 0 && f.amount <= 0.25)) fail('fx.amount must be 0-0.25');
