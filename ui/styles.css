@@ -2174,7 +2174,9 @@ body.dragging-panel iframe { pointer-events: none; }
 .scene-ed header { cursor: grab; user-select: none; }
 .scene-ed header .grip { color: var(--faint); display: inline-flex; }
 
-.ap-clock { position: relative; display: inline-flex; gap: 5px; align-items: baseline; margin-left: 6px; padding: 2px 7px 4px; border-radius: 6px; background: var(--panel3); font: 500 10.5px var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); overflow: hidden; }
+.ap-h-count:has(+ .ap-clock) { flex-shrink: 0; }
+.ap-h-count:has(+ .ap-clock) span { display: none; } /* the clock needs the room, and says the same */
+.ap-clock { position: relative; display: inline-flex; flex-shrink: 0; gap: 5px; align-items: baseline; margin-left: 6px; padding: 2px 7px 4px; border-radius: 6px; background: var(--panel3); font: 500 10.5px var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); overflow: hidden; }
 .ap-clock b { color: var(--text); font-weight: 600; }
 .ap-clock i { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); transform-origin: left; transition: transform 1s linear; }
 .ap-clock.paused i { opacity: .35; }

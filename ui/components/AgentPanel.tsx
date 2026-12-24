@@ -50,7 +50,7 @@ function ClockChip() {
   return (
     <span className={`ap-clock ${clock.paused ? 'paused' : ''}`} title={`${clock.label}, ${clock.paused ? 'waiting for your answer' : `${time} left`}. The next one starts by itself.`}>
       <i style={{transform: `scaleX(${clock.of ? Math.min(1, left / clock.of) : 0})`}} />
-      <b>{clock.n ? `${clock.n}/${clock.max}` : 'Prep'}</b><span>{clock.paused ? 'your turn' : time}</span>
+      {clock.paused ? <b>Your turn</b> : <><b>{clock.n ? `${clock.n}/${clock.max}` : 'Prep'}</b><span>{time}</span></>}
     </span>
   );
 }
@@ -385,7 +385,7 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
     <div className={`panel-title ap-header ${onDragHeader && !full ? 'draggable' : ''}`} onPointerDown={(e) => !full && !(e.target as HTMLElement).closest('button') && onDragHeader?.(e)} title={onDragHeader && !full ? 'Drag to dock it on the other side' : undefined}>
       {onDragHeader && !full && <span className="grip"><Icon name="grip" size={14} /></span>}
       <span className="ap-h-title">Agents</span>
-      {agents.length > 0 && <span className="ap-h-count" title={`${nRunning} working, ${agents.length} in this project`}>{nRunning ? <><i />{nRunning} working</> : `${agents.length}`}</span>}
+      {agents.length > 0 && <span className="ap-h-count" title={`${nRunning} working, ${agents.length} in this project`}>{nRunning ? <><i />{nRunning}<span> working</span></> : `${agents.length}`}</span>}
       {nRunning > 0 && <ClockChip />}
       <span className="spacer" />
       {running && <button className="icon danger" title="Stop all agents" onClick={() => call('agent:stop')}><Icon name="stop" size={14} /></button>}
