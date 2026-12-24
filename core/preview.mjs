@@ -122,6 +122,10 @@ export async function startPreview(dir, {getProject} = {}) {
     get structureHash() {
       return structureHash;
     },
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    // a page that is still loading a video would keep the server, and the next project, waiting for good
+    close: () => new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    }),
   };
 }
