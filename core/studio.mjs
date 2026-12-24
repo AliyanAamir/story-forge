@@ -6,11 +6,11 @@ import {createSdkMcpServer, tool} from '@anthropic-ai/claude-agent-sdk';
 import {z} from 'zod';
 import * as T from './timeline.mjs';
 import * as P from './project.mjs';
-import {ROLE_DEFAULTS} from './models.mjs';
+import {ROLE_DEFAULTS, EFFORT} from './models.mjs';
 import {director, worker, reviewer, editor, orchestrator, specialist, musicResearcher, soundtrackFinder, directorLead, visualDirector, slopKiller, librarian, MODELS, runnableModel} from './agent.mjs';
 import {lintProject} from './slop.mjs';
 import * as M from './music.mjs';
-import {inspectMedia, watchTimeline} from './analyze.mjs';
+import {inspectMedia, measureMedia, watchTimeline} from './analyze.mjs';
 import {transcribe, matchScript, cachedWords} from './transcribe.mjs';
 import {compose, sfx as makeSfx, writeWav, MOOD_NAMES, SFX_NAMES, SFX} from './sound.mjs';
 import * as FX from './sfxlib.mjs';
@@ -40,6 +40,7 @@ import * as TB from './taste.mjs';
 import * as AD from './addons.mjs';
 import * as CR from './critic.mjs';
 import * as SY from './story.mjs';
+import {Iterations, OVER, GRACE_MS, ASK_MS, ITERATION_MS, FINAL_CHECK_MS, CRITIQUE_MS} from './iterations.mjs';
 import * as IM from './images.mjs';
 const AUDIO_ROLES = new Set(['music', 'soundtrack', 'editor', 'director', 'orchestrator']);
 import {editCaptionWords} from './captionedit.mjs';
@@ -90,6 +91,20 @@ async function pool(items, limit, fn) {
   }));
 }
 
+// who carries a job through its iterations; everyone else is stopped when an iteration runs out of time
+const isLead = (a) => (a.role === 'director' && a.name === 'Director') || (!a.parent && !['builder', 'reviewer', 'scout'].includes(a.role));
+
+// Steps that do not depend on another call in the same message: they run at the same time when an agent asks for several
+// at once (Claude Code runs a message's tool calls one after another unless they carry this mark, whatever they do).
+// Edits land one by one anyway: every change goes through apply(), which never waits halfway. A step that judges the
+// whole cut (watch_timeline, critique_render, visual_direction) is not here, so it waits for the ones before it.
+export const SIDE_BY_SIDE = new Set([
+  'get_timeline', 'inspect_media', 'transcribe_media', 'match_script', 'find_moments', 'pick_highlights', 'extract_frames', 'list_voices', 'get_scene_text',
+  'taste_lookup', 'list_addons', 'search_library', 'read_item', 'look_item', 'find_presets', 'read_preset', 'list_presets', 'search_free_music',
+  'plan_story', 'study_reference', 'spawn_agent', 'ask_librarian', 'create_addon', 'prepare_product', 'cut_out_subject', 'build_plan', 'edit_timeline', 'soundtrack',
+]);
+const NO_ANSWER = '(No answer yet. Choose the most sensible option yourself, carry on, and say in your report what you chose.)';
+
 // jobs that can pick up where a stopped run left off (they work on the timeline and can check what is done)
 const CONTINUABLE = new Set(['orchestrate', 'edit', 'specialist', 'visual']);
 // jobs the Slop Killer always checks with eyes; smaller jobs only when the free lint finds something
@@ -111,6 +126,29 @@ export const within = (promise, ms, signal) => new Promise((res, rej) => {
   Promise.resolve(promise).then((v) => (clearTimeout(t), res(v)), (e) => (clearTimeout(t), rej(e)));
 });
 
+// A run's events until it ends or is stopped. A run that ignores its stop switch is left behind after a few seconds.
+async function* untilStopped(stream, signal, wait = 5000) {
+  if (!signal) return yield* stream;
+  const it = stream[Symbol.asyncIterator]();
+  let timer, onAbort;
+  const stopped = new Promise((_, rej) => {
+    onAbort = () => (timer = setTimeout(() => rej(new Error('Stopped')), wait));
+    signal.aborted ? onAbort() : signal.addEventListener('abort', onAbort, {once: true});
+  });
+  stopped.catch(() => {});
+  try {
+    for (;;) {
+      const r = await Promise.race([it.next(), stopped]);
+      if (r.done) return;
+      yield r.value;
+    }
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', onAbort);
+    it.return?.()?.catch?.(() => {});
+  }
+}
+
 export class Studio extends EventEmitter {
   constructor(dir, auth) {
     super();
@@ -124,13 +162,14 @@ export class Studio extends EventEmitter {
     this.agents = this.loadAgents();
     this.retries = new Map(); // agent id -> re-runs that agent's exact job
     this.colorIndex = 0;
-    this.concurrency = 3;
+    this.concurrency = 5;
     this.models = {...ROLE_MODELS};
     this.disabledSkills = []; // skill ids switched off in Settings
     this.rules = {}; // role -> the user's extra rules for that built-in agent
     this.abort = new AbortController();
     this.projectName = path.basename(dir);
     this.visualProvider = 'local';
+    this.stepByStep = false; // on: the reel stops after each step until the user has watched it and continues or asks for changes (Settings)
     this.slopAuto = true; // the Slop Killer checks after every top-level agent job (Settings) // where product/generated visuals come from (core/visuals.mjs)
     // batches of work fired from the UI queue up per lane: agent runs edit one timeline so they go one by one
     this.queue = new JobQueue({agents: 1, export: 1, cutout: 1, import: 2, scout: 2});
@@ -703,6 +742,8 @@ export class Studio extends EventEmitter {
       delete old.queued;
       delete old.question;
       delete old.inbox;
+      delete old.capped;
+      delete old.stopped;
       old.status = 'running';
       old.startedAt = Date.now();
       old.model = pick ?? old.model;
@@ -713,6 +754,7 @@ export class Studio extends EventEmitter {
       this.saveAgents();
       this.log({agent: old.name, agentId: old.id, role, kind: 'start', model: old.model, detail: re.mode === 'continue' ? 'Continued' : 'Run again'});
       this.emit('agent', {...old, log: old.log.slice(-60)});
+      if (this.iter && isLead(old)) this.update(old, {type: 'text', text: `${this.iter.label()} started`});
       return old;
     }
     const id = `${role}-${Date.now().toString(36)}-${this.agents.size}`;
@@ -724,6 +766,7 @@ export class Studio extends EventEmitter {
     this.saveAgents();
     this.log({agent: name, agentId: id, role, kind: 'start', model: agent.model, detail: purpose ?? (parent ? `Started by ${parent.name}` : `${role} started`), ...(parent && {parent: parent.name})});
     this.emit('agent', {...agent});
+    if (this.iter && isLead(agent)) this.update(agent, {type: 'text', text: `${this.iter.label()} started`});
     return agent;
   }
 
@@ -839,15 +882,85 @@ export class Studio extends EventEmitter {
     this.saveAgents(event.type === 'done' || event.type === 'error');
   }
 
+  // ---- iterations: one clock per job (core/iterations.mjs) ----
+  // A job started inside another one shares its clock.
+  async iterated(opts, fn) {
+    if (this.iter) return fn();
+    const running = () => [...this.agents.values()].filter((a) => a.status === 'running');
+    const leads = () => running().filter(isLead);
+    const tell = (text) => leads().forEach((a) => this.update(a, {type: 'text', text}));
+    const timers = [];
+    this.judgedClean = false;
+    const it = (this.iter = new Iterations({
+      ...opts,
+      onClock: (face) => this.emit('clock', face),
+      onStart: () => tell(`${it.label()} started`),
+      onTimeUp: (n) => {
+        for (const a of running()) {
+          // a Scout the user started on its own is not part of this job
+          if (isLead(a) || (a.role === 'scout' && !a.parent)) continue;
+          this.stoppers?.get(a.id)?.abort();
+          if (a.question) this.answer(a.question.id, '(no answer: the iteration ran out of time)');
+          this.update(a, {type: 'error', text: `${n ? `Iteration ${n}` : 'Preparation'} ran out of time. What was finished is kept.`});
+        }
+      },
+      onOver: () => {
+        tell('All iterations are finished: writing the report');
+        // a lead that does not finish by itself is ended, the Director before whoever waits for it
+        const end = (list) => list.forEach((a) => ((a.capped = true), this.stoppers?.get(a.id)?.abort()));
+        const grace = opts?.grace ?? GRACE_MS;
+        timers.push(setTimeout(() => {
+          const nested = leads().filter((a) => a.parent);
+          end(nested.length ? nested : leads());
+          if (nested.length) timers.push(setTimeout(() => end(leads()), grace));
+        }, grace));
+      },
+    }));
+    try {
+      return await fn();
+    } finally {
+      it.close();
+      timers.forEach(clearTimeout);
+      this.iter = null;
+      this.emit('clock', null);
+    }
+  }
+
+  // stops with everything, and when the current iteration runs out of time
+  runSignal() {
+    return this.iter ? AbortSignal.any([this.abort.signal, this.iter.signal]) : this.abort.signal;
+  }
+
   // ---- talking with agents ----
 
-  // An agent asks the user and waits; the answer comes back as its tool result. Stop ends the wait.
-  ask(agent, question, options = []) {
+  // A step of the reel is finished: the user watches it and either continues or says what to change first.
+  // Returns the changes they asked for, or null to carry on. Each step stops once per run of the agent, and only
+  // when the user asked for it in Settings: then it waits for them, however long that takes.
+  async checkpoint(agent, key, what, next) {
+    if (!this.stepByStep || this.noStops || this.iter?.over || (agent.checked ??= []).includes(key)) return null;
+    agent.checked.push(key);
+    const a = (await this.ask(agent, `${what} is done. Play it in the preview. Continue to ${next}, or write what you want changed first.`, ['Continue', 'Continue without stopping again'], {wait: Infinity})).trim();
+    if (/^continue without/i.test(a)) this.noStops = true;
+    return !a || a.startsWith('(') || /^continue\b/i.test(a) ? null : a;
+  }
+  reviewed(note) {
+    return note ? {userReview: `The user watched this step and wants this changed before you move on. Do it now, then continue: ${note}`} : {};
+  }
+
+  // An agent asks the user and waits; the answer comes back as its tool result. Stop ends the wait. During a job on
+  // the clock it waits a minute and a half, then the agent decides itself: a video never stands still on a question.
+  // After one question nobody answered, the next ones wait only a moment: the user is away.
+  ask(agent, question, options = [], {wait = !this.iter ? Infinity : this.iter.away ? ASK_MS / 6 : ASK_MS} = {}) {
     const id = `q${Date.now().toString(36)}${this.questions.size}`;
     const signal = this.abort.signal;
+    const it = this.iter;
+    it?.pause();
     return new Promise((resolve) => {
+      let late;
       const done = (answer) => {
         if (!this.questions.delete(id)) return;
+        clearTimeout(late);
+        it?.resume();
         signal.removeEventListener('abort', stop);
         agent.question = null;
         if (agent.status === 'running') this.update(agent, {type: 'answer', text: answer});
@@ -855,6 +968,7 @@ export class Studio extends EventEmitter {
       };
       const stop = () => done('(The user stopped the run before answering.)');
       signal.addEventListener('abort', stop, {once: true});
+      if (Number.isFinite(wait)) late = setTimeout(() => (it && (it.away = true), done(NO_ANSWER)), wait);
       this.questions.set(id, {agentId: agent.id, done});
       agent.question = {id, text: question, options: options.slice(0, 6)};
       this.update(agent, {type: 'ask', text: question});
@@ -877,6 +991,21 @@ export class Studio extends EventEmitter {
     if (a.question) return this.answer(a.question.id, note);
     (a.inbox ??= []).push(note);
     this.update(a, {type: 'user', text: note});
+    // an agent that has handed the work down only hears its notes when that work comes back, which can be an hour:
+    // the note also goes to whoever is working for it right now, so a change asked mid-run is made mid-run
+    // (Builders and the Reviewer have no way to hear a note: they work from one brief)
+    const below = (id) => [...this.agents.values()].filter((x) => x.parent === id && x.status === 'running' && !['builder', 'reviewer'].includes(x.role));
+    let at = below(a.id), seen = new Set([a.id]);
+    while (at.length) {
+      for (const w of at) {
+        if (seen.has(w.id)) continue;
+        seen.add(w.id);
+        if (w.question) continue;
+        (w.inbox ??= []).push(`(Sent to the ${a.name}, who is waiting for your work.) ${note}\nIf it concerns what you are doing, apply it now. If it is outside your job, carry on: the ${a.name} has it too.`);
+        this.update(w, {type: 'user', text: note});
+      }
+      at = at.flatMap((w) => below(w.id)).filter((w) => !seen.has(w.id));
+    }
   }
 
   agentLog(agentId) {
@@ -889,8 +1018,13 @@ export class Studio extends EventEmitter {
       question: z.string().min(3).describe('One clear question with the context the user needs to answer it'),
       options: z.array(z.string()).max(6).optional().describe('Suggested answers shown as buttons; the user can also write their own'),
     }, guard(async ({question, options}) => ({answer: await this.ask(agent, question, options ?? [])})));
-    return [...tools, ask].map((t) => ({...t, handler: async (args, extra) => {
-      const r = await t.handler(args, extra);
+    return [...tools, ask].map((t) => ({...t, ...(SIDE_BY_SIDE.has(t.name) && {annotations: {...t.annotations, readOnlyHint: true}}), handler: async (args, extra) => {
+      const it = this.iter;
+      if (it?.over) return {content: [{type: 'text', text: OVER}]};
+      // no step outlives its iteration; waiting for the user or for the Director (who has the same clock) is not a step
+      let r = it && !['ask_user', 'hand_to_director'].includes(t.name) ? await it.race(Promise.resolve(t.handler(args, extra))) : await t.handler(args, extra);
+      if (r === Iterations.TIME_UP) r = {content: [{type: 'text', text: 'This step ran out of time and was stopped. What it finished is kept: check get_timeline before you redo anything.'}], isError: true};
+      if (it) r = {...r, content: [...(r.content ?? []), {type: 'text', text: it.note(agent.id)}]};
       const notes = agent.inbox?.splice(0) ?? [];
       return notes.length ? {...r, content: [...(r.content ?? []), {type: 'text', text: `Message from the user while you work (follow it):\n${notes.join('\n')}`}]} : r;
     }}));
@@ -899,8 +1033,9 @@ export class Studio extends EventEmitter {
   async drive(agent, stream, onTool) {
     let result;
     let said = '';
+    const stop = this.stoppers?.get(agent.id)?.signal;
     try {
-      for await (const e of stream) {
+      for await (const e of untilStopped(stream, stop)) {
         if (e.type === 'tool') onTool?.(e);
         // an agent writing a scene file: its cursor goes to that motion graphic on the stage and the timeline
         if (e.type === 'tool' && /^(Edit|Write|MultiEdit)$/.test(e.tool) && e.file) {
@@ -916,6 +1051,11 @@ export class Studio extends EventEmitter {
       if (!result) throw new Error('Agent ended without a result');
       return result;
     } catch (err) {
+      // ended by the clock after the last iteration: the job is complete with what it has
+      if (agent.capped && !agent.stopped && !this.abort.signal.aborted) {
+        this.update(agent, {type: 'done'});
+        return {type: 'done', text: said};
+      }
       if (agent.status === 'running') this.update(agent, {type: 'error', text: this.abort.signal.aborted || agent.stopped ? 'Stopped' : err.message});
       throw err;
     }
@@ -968,6 +1108,7 @@ export class Studio extends EventEmitter {
     // a locked character reaches every agent, so no shot drifts from the look
     const lock = this.characterNote();
     if (lock) extra.systemAddendum = [extra.systemAddendum, lock].filter(Boolean).join('\n\n');
+    if (agent && EFFORT[agent.role]) extra.effort = EFFORT[agent.role];
     return {cwd: this.dir, auth: this.auth, abortController, extra};
   }
 
@@ -1084,7 +1225,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     return true;
   }
 
-  // Director (Fable) turns a brief + blended directions into a shot list for the user to approve.
+  // Director turns a brief + blended directions into a shot list for the user to approve.
   // Only media that is really in this project's bin can be handed to agents.
   resolveAssets(srcs = []) {
     return srcs.map((src) => this.refAsset(src) ?? this.project.media.find((m) => m.src === src)).filter(Boolean).map(({src, type, width, height, duration, file}) => ({src, type, width, height, duration, ...(file && {file})}));
@@ -1156,17 +1297,32 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     return {...r.output, assets};
   }
 
-  // Builders (Opus) make the approved shots in parallel, the Reviewer (Fable) audits them, builders fix once.
+  // Builders make the approved shots in parallel, the Reviewer audits them, builders fix once.
   // every top-level build ends with the Slop Killer's check (afterJob skips nested runs)
   async build(args = {}) {
-    const r = await this.buildRun(args);
+    const r = await this.iterated({}, () => this.buildRun(args));
     await this.afterJob('build', args);
     return r;
   }
 
-  async buildRun({plan, at}) {
+  // left: receives the names of the scenes there was no time for
+  async buildRun({plan, at, parent, left = []}) {
     // (parent, when a Director started it, is read by build() for the slop check)
     let start = at ?? T.projectDuration(this.project);
+    // Under a Director the Editor may be cutting at the same moment: graphics over footage get a layer of their own, so
+    // neither takes the other's place on the main track.
+    const over = !!parent && this.project.media.some((m) => m.type === 'video');
+    const place = (p, clip) => {
+      if (!over) return T.addClip(p, clip);
+      for (const t of p.tracks.filter((x) => x.kind === 'video' && x.name.startsWith('Graphics'))) {
+        try {
+          return T.addClip(p, {...clip, track: t.id});
+        } catch {}
+      }
+      const {project, track} = T.addTrack(p, 'video');
+      const n = p.tracks.filter((x) => x.name.startsWith('Graphics')).length;
+      return T.addClip(T.updateTrack(project, track.id, {name: n ? `Graphics ${n + 1}` : 'Graphics'}), {...clip, track: track.id});
+    };
     // a scene name is a file name and a JavaScript export: letters and digits, starting with a capital letter
     const sceneName = (raw) => {
       const n = String(raw).replace(/[^A-Za-z0-9]/g, '') || 'Scene';
@@ -1189,18 +1345,33 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
           n = T.updateClip(n, existing.id, {brief: s.brief});
           s.clipId = existing.id;
         } else {
-          const r = T.addClip(n, {type: 'scene', scene: s.name, name: s.name, brief: s.brief, start, duration: s.durationInFrames});
+          const r = place(n, {type: 'scene', scene: s.name, name: s.name, brief: s.brief, start: s.start ?? start, duration: s.durationInFrames});
           n = r.project;
           s.clipId = r.clip.id;
-          start += s.durationInFrames;
+          start = r.clip.start + s.durationInFrames;
         }
       }
       return n;
     }, `Plan: ${plan.title}`);
 
     const assets = this.resolveAssets(plan.assets);
-    await pool(shots, this.concurrency, (s) => this.buildScene(s, plan.style, undefined, assets));
-    await this.review(shots, plan.style);
+    const todo = new Set(shots), all = this.abort.signal;
+    let ended;
+    do {
+      const signal = this.iter?.signal;
+      await pool([...todo], this.concurrency, async (s) => {
+        if (!signal?.aborted && (await this.buildScene(s, plan.style, undefined, assets, parent))) todo.delete(s);
+      });
+      ended = !!signal?.aborted;
+      // out of time: a build of its own goes on with the rest in the next iteration; a Director decides for itself
+    } while (ended && !parent && todo.size && !this.iter.over);
+    if (all.aborted) throw new Error('Stopped'); // no review after Stop
+    left.push(...[...todo].map((s) => s.name));
+    // on its own, the review and its fixes are the next iteration
+    if (!parent && !ended) this.iter?.next();
+    // under a Director the Builders have looked at their own frames and the Critic judges the scenes in the cut: a
+    // Reviewer in between would look at the same pictures a third time
+    if (!parent && !this.iter?.over) await this.review(shots, plan.style, parent);
     P.syncScenes(this.dir);
     return P.commit(this.dir, `Generate: ${plan.title}`);
   }
@@ -1227,8 +1398,8 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     return Mig.pending(this.dir, this.project).map((t) => t.name);
   }
 
-  async buildScene(shot, style, notes, assets = []) {
-    const agent = this.spawn('builder', `Builder · ${shot.name}`);
+  async buildScene(shot, style, notes, assets = [], parent) {
+    const agent = this.spawn('builder', `Builder · ${shot.name}`, {parent, purpose: shot.brief?.slice(0, 4000)});
     this.retryable(agent, () => this.buildScene(shot, style, notes, assets).then(() => P.commit(this.dir, `Retry: ${shot.name}`)), {kind: 'scene', args: {shot, style, notes, assets}});
     this.update(agent, {type: 'focus', clipId: shot.clipId});
     const clip = this.project.clips.find((c) => c.id === shot.clipId);
@@ -1241,17 +1412,20 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       if (refs.length) this.update(agent, {type: 'text', text: `Looking at ${refs.length} Taste Base reference${refs.length > 1 ? 's' : ''}: ${refs.map((r) => r.label.match(/"([^"]+)"/)?.[1] ?? 'reference').join(', ')}`});
     } catch {}
     try {
-      const run = (extraNotes) => this.drive(agent, worker({...this.common(agent, `${shot.brief}\n${notes ?? ''}`), model: agent.model, rules: this.rules[agent.role], style, shot: {...shot, durationInFrames: clip?.duration ?? shot.durationInFrames}, fps, width, height, notes: [notes, extraNotes, AD.addonNotes(`${shot.brief}\n${notes ?? ''}`)].filter(Boolean).join('\n\n'), assets: [...assets, ...this.characterAssets(assets)], refs, mcpServers: {scene: look.server}, mcpTools: look.names}));
+      const run = (extraNotes) => this.drive(agent, worker({...this.common(agent, `${shot.brief}\n${notes ?? ''}`), model: agent.model, rules: this.rules[agent.role], style, shot: {...shot, durationInFrames: clip?.duration ?? shot.durationInFrames}, fps, width, height, notes: [notes, extraNotes, this.timeNote(), AD.addonNotes(`${shot.brief}\n${notes ?? ''}`)].filter(Boolean).join('\n\n'), assets: [...assets, ...this.characterAssets(assets)], refs, mcpServers: {scene: look.server}, mcpTools: look.names}));
       await run();
-      await this.sceneFootage({only: shot.clipId, say: (text) => this.update(agent, {type: 'text', text})}).catch(() => {});
+      const footage = this.sceneFootage({only: shot.clipId, say: (text) => this.update(agent, {type: 'text', text})}).catch(() => {});
+      await (this.iter ? this.iter.race(footage) : footage);
+      if (agent.status === 'error') return false; // stopped, or out of time
       // a scene that breaks the render contract breaks the preview and export: send it straight back once
       const bad = await P.checkScene(this.dir, shot.name);
       if (bad.length) {
         this.update(agent, {type: 'text', text: `Fixing ${bad.length} problem${bad.length > 1 ? 's' : ''} in the scene file`});
         await run(`scenes/${shot.name}.html breaks the scene rules:\n${bad.map((b) => `- ${b}`).join('\n')}\nFix every one, then preview again.`);
       }
+      return true;
     } catch {
-      return; // already shown on the agent's card; other builders keep going
+      return false; // already shown on the agent's card; other builders keep going
     } finally {
       P.syncScenes(this.dir);
       this.emit('scenes');
@@ -1269,7 +1443,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         return {content: [{type: 'text', text: bad.length ? bad.map((b) => `- ${b}`).join('\n') : 'No problems.'}]};
       }),
       tool('preview_scene', 'Render 4 frames of your scene as it plays on the timeline (footage under it, captions over it) and look at them. Call it once after writing the scene; fix what looks wrong; call it once more after a fix. Returns the frames, or the render error if the scene does not compile.', {}, async () => {
-        if (++looks > 3) return {content: [{type: 'text', text: 'Preview limit for this run reached: finish now.'}]};
+        if (++looks > (this.iter ? 2 : 3)) return {content: [{type: 'text', text: 'Preview limit for this run reached: finish now.'}]};
         P.syncScenes(this.dir);
         const c = this.project.clips.find((x) => x.id === shot.clipId);
         if (!c) return {content: [{type: 'text', text: 'The scene is not on the timeline (it may have been deleted).'}], isError: true};
@@ -1287,13 +1461,19 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     return {server: createSdkMcpServer({name: 'scene', version: '1.0.0', timeout: 10 * 60 * 1000, tools}), names: tools.map((t) => `mcp__scene__${t.name}`)};
   }
 
-  async review(shots, style) {
+  // A Builder has no tool that tells it the time, so its brief does.
+  timeNote() {
+    const left = this.iter && Math.floor(this.iter.remaining() / 1000) - 10;
+    return left > 0 ? `Time: about ${left} seconds. Decide the design first, write the whole scene in one go, check_scene and preview_scene once, fix what is off, finish. A scene that is not finished in time is stopped where it is.` : '';
+  }
+
+  async review(shots, style, parent) {
     const built = shots.filter((s) => fs.existsSync(P.sceneFile(this.dir, s.name)));
     if (!built.length) return;
-    const agent = this.spawn('reviewer', 'Reviewer');
+    const agent = this.spawn('reviewer', 'Reviewer', {parent, purpose: `${built.length} scene${built.length > 1 ? 's' : ''} against the brief`});
     this.retryable(agent, () => this.review(shots, style).then(() => P.commit(this.dir, 'Retry: review')), {kind: 'review', args: {shots, style}});
     // stopping the Reviewer (or everything) also ends the work it is waiting on, so nothing upstream keeps waiting
-    const stop = new AbortController(), all = this.abort.signal;
+    const stop = new AbortController(), all = this.runSignal();
     const watch = setInterval(() => (agent.stopped || agent.status !== 'running' || all.aborted) && stop.abort(), 500);
     watch.unref?.();
     try {
@@ -1311,7 +1491,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       const fixes = (r.output?.scenes ?? []).filter((s) => !s.ok && s.fix);
       await pool(fixes, this.concurrency, (f) => {
         const shot = built.find((s) => s.name === f.name);
-        return shot && this.buildScene(shot, style, `Reviewer found problems. Fix them:\n${f.fix}`);
+        return shot && !all.aborted && this.buildScene(shot, style, `Reviewer found problems. Fix them:\n${f.fix}`, [], agent);
       });
     } catch (err) {
       // review is best-effort: a failed review must not lose the built scenes, and it must always end
@@ -1987,14 +2167,15 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         if (fresh.length) this.apply((p) => ({...p, media: [...p.media, ...fresh.map(({frame, seconds, ...f}) => f)]}), `${agent.name}: ${fresh.length} still(s) from ${src}`, agent);
         return {stills: added.map((f) => ({src: f.src, frame: f.frame, seconds: f.seconds, width: f.width, height: f.height}))};
       })),
-      tool('watch_timeline', 'Render the current cut and look at it: frames on both sides of every cut plus regular samples, the shot list and mechanical problems (black frames, flash frames, clipped words, black bars, unreadable text, jump cuts, no sound). from/to in seconds.', {
+      tool('watch_timeline', 'Render the current cut and look at it: frames on both sides of every cut plus regular samples, the shot list and mechanical problems (black frames, flash frames, clipped words, black bars, unreadable text, jump cuts, no sound). from/to in seconds. Each call is a render, so do not watch one small spot at a time: after a batch of changes give every moment you need to check in at (seconds, up to 24, anywhere in the cut) and look at them all in one call.', {
         from: z.number().min(0).optional(), to: z.number().min(0).optional(), max: z.number().int().min(4).max(24).optional(),
-      }, guard(async ({from, to, max}) => {
+        at: z.array(z.number().min(0)).min(1).max(24).optional().describe('Exact moments to look at, in seconds: several spots in one render (replaces from/to/max)'),
+      }, guard(async ({from, to, max, at}) => {
         this.update(agent, {type: 'text', text: 'Rendering the cut to watch it…'});
         P.syncScenes(this.dir);
         await this.sceneFootage({say: (text) => this.update(agent, {type: 'text', text})}).catch(() => {});
         const fps = this.project.fps;
-        return watchTimeline(this.dir, this.project, {from: from !== undefined ? Math.round(from * fps) : 0, to: to !== undefined ? Math.round(to * fps) : undefined, max});
+        return watchTimeline(this.dir, this.project, {from: from !== undefined ? Math.round(from * fps) : 0, to: to !== undefined ? Math.round(to * fps) : undefined, max: max ?? (this.iter ? 10 : undefined), at: at?.map((s) => s * fps), signal: this.runSignal()});
       })),
       tool('transcribe_media', 'Hear what is said in a clip: the words with start/end seconds, grouped into phrases. Use it to know which line a take says, to spot stumbles and restarts, and to put cuts between words. from/to (seconds) narrows the result.', {
         src: z.string(), from: z.number().min(0).optional(), to: z.number().min(0).optional(),
@@ -2140,10 +2321,10 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     return name;
   }
 
-  // Editor (Opus) edits the timeline through tools, sees the media and its own cut, and can spawn builders for new motion graphics.
+  // Editor edits the timeline through tools, sees the media and its own cut, and can spawn builders for new motion graphics.
   // every top-level edit ends with the Slop Killer's check (afterJob skips nested runs)
   async edit(args = {}) {
-    const r = await this.editRun(args);
+    const r = await this.iterated({}, () => this.editRun(args));
     await this.afterJob('edit', args);
     return r;
   }
@@ -2156,7 +2337,9 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     const pending = [];
     // a saved @agent the user limited to some abilities gets only those tool groups (like a specialist)
     const caps = Array.isArray(persona?.capabilities) ? persona.capabilities : null;
-    const tools = this.withUser(agent, caps ? this.toolsFor(agent, caps, {assets, pending}) : [...this.timelineTools(agent, {assets, pending}), ...this.visionTools(agent), ...this.audioTools(agent), ...this.productTools(agent), ...this.finishTools(agent)]);
+    const tools = this.withUser(agent, caps ? this.toolsFor(agent, caps, {assets, pending}) : [...this.timelineTools(agent, {assets, pending}), ...this.visionTools(agent), ...this.audioTools(agent), ...this.productTools(agent), ...this.finishTools(agent),
+      // the Editor is sent matte repairs, so it can set and remove the room behind the speaker itself
+      ...this.visualTools(agent).filter((t) => ['matte_background', 'clear_fx'].includes(t.name))]);
     const server = createSdkMcpServer({name: 'timeline', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools});
     try {
       return await this.drive(agent, editor({...this.common(agent, instruction, {generate: !caps || caps.includes('generate') || caps.includes('timeline')}), model: agent.model, rules: this.rules.editor, persona, assets, instruction, selection, directions, timeline: T.describe(this.project), tools: caps?.includes('research') ? ['WebSearch', 'WebFetch'] : [], mcpServers: {timeline: server}, mcpTools: tools.map((t) => `mcp__timeline__${t.name}`)}));
@@ -2182,7 +2365,11 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   }
 
   // A specialist the Orchestrator creates on the fly, with only the capabilities it asked for.
-  async specialist({name, brief, task, capabilities = [], directions = [], assets: srcs = [], parent}) {
+  async specialist(args) {
+    return this.iterated({}, () => this.specialistRun(args));
+  }
+
+  async specialistRun({name, brief, task, capabilities = [], directions = [], assets: srcs = [], parent}) {
     const agent = this.spawn('specialist', name, {parent, purpose: task.slice(0, 4000)});
     agent.capabilities = capabilities;
     this.emit('agent', {...agent});
@@ -2300,7 +2487,13 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   }
 
   // The music team as one step: the Music Researcher writes a brief, the Soundtrack Finder gets the track and lays it in.
-  async soundtrack({task, directions = [], parent, commercial = true}) {
+  async soundtrack(args) {
+    return this.iterated({}, () => this.soundtrackRun(args));
+  }
+
+  async soundtrackRun({task, directions = [], parent, commercial = true}) {
+    // inside a job the Director has already decided what the music should do, so the Finder starts at once
+    if (parent) return this.findTrack({task, parent, commercial, brief: this.musicBrief(task)});
     // 1. research
     const researcher = this.spawn('music', 'Music Researcher', {parent, purpose: task.slice(0, 4000)});
     this.retryable(researcher, () => this.soundtrack({task, directions, commercial}), {kind: 'soundtrack', args: {task, directions, commercial}});
@@ -2314,6 +2507,17 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     if (!brief?.queries?.length) throw new Error('The Music Researcher did not return a music brief');
     this.log({agent: 'Music Researcher', role: 'music', kind: 'note', detail: `Brief: ${brief.summary} (${brief.genres.join(', ')}, ${brief.bpm.min}-${brief.bpm.max} BPM)`});
     // 2. find and place
+    return this.findTrack({task, commercial, brief});
+  }
+
+  // A music brief from what is already known: the Director's words, the length and the moments of the story plan.
+  musicBrief(task) {
+    const story = SP.readStory(this.dir);
+    const seconds = +(T.projectDuration(this.project) / this.project.fps).toFixed(2) || story?.length || 30;
+    return {summary: task, seconds, drops: story?.payoff?.at != null ? [story.payoff.at] : [], ...(story && {premise: story.premise, arc: story.beats.map((b) => `${b.at}s ${b.name} ${b.intensity}`).join(', ')})};
+  }
+
+  async findTrack({task, brief, parent, commercial = true}) {
     const finder = this.spawn('soundtrack', 'Soundtrack Finder', {parent, purpose: brief.summary});
     const finishing = [...this.finishTools(finder), ...this.timelineTools(finder, {pending: []})].filter((t) => ['compose_music', 'duck_music', 'beat_sync', 'get_timeline', 'delete_clips', 'sound_pass', 'add_sfx'].includes(t.name));
     const tools = this.withUser(finder, [...this.musicTools(finder, {commercial}), ...finishing]);
@@ -2514,7 +2718,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   // The Visual Director: looks at the whole cut and decides which frames get which treatment.
   // every top-level visual ends with the Slop Killer's check (afterJob skips nested runs)
   async visualDirect(args = {}) {
-    const r = await this.visualDirectRun(args);
+    const r = await this.iterated({}, () => this.visualDirectRun(args));
     await this.afterJob('visual', args);
     return r;
   }
@@ -2570,32 +2774,41 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         if (!m && !what) throw new Error('Describe the move in "what", or point at a listed move with reel and at');
         const move = m ? {...m, reel: card.title, strip: m.strip ? TB.stripFile(card.id, m.strip) : null, name: m.name ?? name, ...(what && {build: what})} : {name, what};
         say(`The Toolsmith is building "${move.name}"…`);
-        const a = await AD.buildAddon({move, seconds, auth: this.auth, model: this.models.builder ?? this.models.worker, abortController: this.abort, say});
+        const stop = new AbortController();
+        this.runSignal().addEventListener('abort', () => stop.abort(), {once: true});
+        const a = await AD.buildAddon({move, seconds, auth: this.auth, model: this.models.builder ?? this.models.worker, abortController: stop, say});
         return {built: AD.compactAddon(a), howClose: a.matches, next: `Name "${a.name}" in the brief of the scene that uses it.`};
       })),
     ];
   }
 
-  // The Taste Base for planners: exemplar reels (story card + craft) and the niche's target numbers.
+  // What the Taste Base knows about a kind of video: exemplar reels, moves, add-ons and targets, and the pictures to show.
+  taste({query, niche, archetype, k = 5, style, kind}) {
+    const cards = TB.readCards();
+    if (!cards.length) return null;
+    const exemplars = TB.lookup(cards, {query, niche, archetype, k});
+    const styleRefs = TB.lookupStyles(cards, {query: `${style ?? ''} ${query}`, k: 4});
+    const moves = TB.lookupMoves(cards, {query: `${style ?? ''} ${query}`, kind, k: kind ? 12 : 8});
+    const addons = AD.readAddons();
+    const summary = {exemplars, moves, addons: AD.lookupAddons(addons, {query: `${style ?? ''} ${query}`, k: 6}), canBeBuilt: AD.openGaps(cards, addons).slice(0, 5).map((g) => ({reel: g.reel, at: g.at, name: g.name, what: g.what})), typeProfile: TB.typeProfile(cards), moveMixPerReel: TB.moveMix(cards), styleRefs, targets: TB.nicheTargets(cards, niche ?? exemplars[0]?.niche), all: TB.nicheTargets(cards)};
+    // the best exemplar's hook and payoff screenshots, then the style references, then other exemplars' stills
+    const best = exemplars[0]?.frames ?? [];
+    const key = [best.find((f) => /^hook/.test(f.label)), best.find((f) => /^payoff/.test(f.label))].filter(Boolean).map((f) => f.file);
+    const pics = [...new Set([...key, ...moves.slice(0, 3).map((m) => m.strip), ...styleRefs.map((r) => r.image), ...exemplars.slice(key.length ? 1 : 0, 3).map((e) => e.thumb)])].filter(Boolean).slice(0, 8);
+    return {summary, pics};
+  }
+
   tasteTool(agent, say = () => {}) {
     return tool('taste_lookup', `${TB.TASTE_RULES} Returns exemplar reels (story spine, techniques, craft on beats, measured pacing) and the niche's targets, plus the user's style references (screenshots of fonts, text treatments and effects they want, each with a rebuild recipe). The stills and reference images come back as images you can see. Pass a style reference's recipe and image path into the briefs of the scenes that should look like it.`, {
       query: z.string().max(400).describe('The brief or what the footage is about, in words'),
       niche: z.string().max(40).optional(), archetype: z.enum(TB.ARCHETYPES).optional(), k: z.number().int().min(1).max(8).optional(),
       style: z.string().max(200).optional().describe('What look to find style references for, e.g. "chrome headline", "glitch transition", "serif italic captions"'),
       kind: z.enum(TB.MOVE_KINDS).optional().describe('Only moves of this kind (transition, type, subject-effect, object, infographic, camera…)'),
-    }, guard(async ({query, niche, archetype, k = 5, style, kind}) => {
-      const cards = TB.readCards();
-      if (!cards.length) return {exemplars: [], styleRefs: [], note: 'The Taste Base is empty: the user has not added reference reels or images yet. Plan from the brief and the library.'};
-      say(`Looking up ${niche ?? 'top'} reels in the Taste Base…`);
-      const exemplars = TB.lookup(cards, {query, niche, archetype, k});
-      const styleRefs = TB.lookupStyles(cards, {query: `${style ?? ''} ${query}`, k: 4});
-      const moves = TB.lookupMoves(cards, {query: `${style ?? ''} ${query}`, kind, k: kind ? 12 : 8});
-      const addons = AD.readAddons();
-      const summary = {exemplars, moves, addons: AD.lookupAddons(addons, {query: `${style ?? ''} ${query}`, k: 6}), canBeBuilt: AD.openGaps(cards, addons).slice(0, 5).map((g) => ({reel: g.reel, at: g.at, name: g.name, what: g.what})), typeProfile: TB.typeProfile(cards), moveMixPerReel: TB.moveMix(cards), styleRefs, targets: TB.nicheTargets(cards, niche ?? exemplars[0]?.niche), all: TB.nicheTargets(cards)};
-      // the best exemplar's hook and payoff screenshots, then the style references, then other exemplars' stills
-      const best = exemplars[0]?.frames ?? [];
-      const key = [best.find((f) => /^hook/.test(f.label)), best.find((f) => /^payoff/.test(f.label))].filter(Boolean).map((f) => f.file);
-      const pics = [...new Set([...key, ...moves.slice(0, 3).map((m) => m.strip), ...styleRefs.map((r) => r.image), ...exemplars.slice(key.length ? 1 : 0, 3).map((e) => e.thumb)])].filter(Boolean).slice(0, 8);
+    }, guard(async (args) => {
+      say(`Looking up ${args.niche ?? 'top'} reels in the Taste Base…`);
+      const found = this.taste(args);
+      if (!found) return {exemplars: [], styleRefs: [], note: 'The Taste Base is empty: the user has not added reference reels or images yet. Plan from the brief and the library.'};
+      const {summary, pics} = found;
       const images = [];
       for (const f of pics) {
         try {
@@ -2604,6 +2817,19 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       }
       return images.length ? {summary: {...summary, images: `in order: ${pics.map((f) => path.basename(f)).join(', ')}`}, images} : summary;
     }));
+  }
+
+  // What is said in the footage, for whoever plans from it. Clips that were not transcribed yet get a short while; one
+  // that takes longer is left out here and can still be heard with transcribe_media.
+  async heard(srcs, ms = 20 * 1000) {
+    const speaking = this.speaking(srcs).slice(0, 12);
+    await within(Promise.allSettled(speaking.map((m) => transcribe(this.dir, m.src))), ms, this.runSignal()).catch(() => {});
+    const out = [];
+    for (const m of speaking) {
+      const words = cachedWords(this.dir, m.src);
+      if (words?.length) out.push({src: m.src, lines: (await transcribe(this.dir, m.src)).phrases});
+    }
+    return out;
   }
 
   // The Story Architect as one step: looks at the footage and the user's top reels, writes story.json.
@@ -2616,8 +2842,12 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     ]);
     const server = createSdkMcpServer({name: 'studio', version: '1.0.0', timeout: 24 * 60 * 60 * 1000, tools: look});
     const existing = SP.readStory(this.dir);
+    // everything it would ask for first comes with the brief: what is said in the footage, and the reels to learn from
+    this.update(architect, {type: 'text', text: 'Reading the footage and the Taste Base…'});
+    const heard = await this.heard();
+    const taste = this.taste({query: brief.slice(0, 400), k: 3});
     const media = this.project.media.filter((m) => ['video', 'audio', 'image'].includes(m.type) && !/^media\/(sfx|es-|music-)/.test(m.src)).slice(0, 60);
-    const r = await this.drive(architect, SY.storyArchitect({...this.common(architect, brief), model: architect.model, rules: this.rules.director, brief, directions, media, existing, assets: this.resolveAssets(srcs), timeline: this.project.clips.length ? T.describe(this.project) : null, mcpServers: {studio: server}, mcpTools: look.map((t) => `mcp__studio__${t.name}`)}));
+    const r = await this.drive(architect, SY.storyArchitect({...this.common(architect, brief), model: architect.model, rules: this.rules.director, brief, directions, media, existing, heard, taste, assets: this.resolveAssets(srcs), timeline: this.project.clips.length ? T.describe(this.project) : null, mcpServers: {studio: server}, mcpTools: look.map((t) => `mcp__studio__${t.name}`)}));
     if (!r.output?.beats) throw new Error('The Story Architect returned no plan');
     const {plan, fixed} = SY.normalizeStory(r.output);
     SY.saveStory(this.dir, plan);
@@ -2627,39 +2857,60 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     return {plan, fixed};
   }
 
-  storyTool(agent, say = () => {}, attach = () => {}, srcs = () => []) {
+  // What is said on the timeline, in seconds of the video: from the transcripts of the clips, so nothing is heard twice.
+  async spokenWords() {
+    const fps = this.project.fps;
+    return (await captionWords(this.dir, this.project)).map((w) => ({word: w.text, start: +(w.start / fps).toFixed(2), end: +(w.end / fps).toFixed(2)}));
+  }
+
+  // ahead: a plan the job already started writing from the user's goal; the first call collects it.
+  storyTool(agent, say = () => {}, attach = () => {}, srcs = () => [], ahead = null) {
     return tool('plan_story', `${SY.STORY_RULES} Returns the plan as a card plus the full JSON (also saved as story.json in the project).`, {
       brief: z.string().min(10).max(8000).describe('The goal in the user\'s words, the format, the platform and anything known about the footage'),
       change: z.string().max(2000).optional().describe('To revise the existing plan: what changed and why'),
     }, guard(async ({brief, change}) => {
       say('The Story Architect is writing the story plan…');
-      const {plan, fixed} = await this.storyPlan({brief: change ? `${brief}\n\nRevise the plan: ${change}` : brief, parent: agent, assets: srcs()});
+      const started = change ? null : ahead;
+      ahead = null;
+      const {plan, fixed} = (await started?.catch(() => null)) ?? (await this.storyPlan({brief: change ? `${brief}\n\nRevise the plan: ${change}` : brief, parent: agent, assets: srcs()}));
       attach([{title: 'Story plan (story.json)', prompt: SY.storyCard(plan)}]);
       return {card: SY.storyCard(plan), fixed, plan};
     }));
   }
 
   // The Critic for the agents that sign off: render, measure against the Taste Base and the story plan, score story
-  // first, return fix tasks. Rounds are counted per agent so the loop always ends.
+  // first, return fix tasks. Each critique starts the job's next iteration, so the loop always ends.
   criticTool(agent, say = () => {}) {
     return tool('critique_render', `${CR.CRITIC_RULES} niche helps it pick the right exemplars (e.g. fitness, tech, food).`, {
       niche: z.string().max(40).optional(), focus: z.string().max(300).optional().describe('What the video is about, in words, to find the exemplars'),
     }, guard(async ({niche, focus}) => {
-      this.criticRounds ??= new Map();
-      const round = this.criticRounds.get(agent.id) ?? 0;
-      if (round > CR.MAX_ROUNDS) throw new Error(`Already critiqued ${round} times: report the last scorecard to the user instead of another round`);
-      this.criticRounds.set(agent.id, round + 1);
+      const it = this.iter;
+      if (it?.passed) throw new Error('The cut already passed: finish with your report');
+      if (it?.last) throw new Error('This is the last iteration: carry out the fixes you have and report the last scorecard');
+      if (it && it.ahead() < CRITIQUE_MS) throw new Error('No time is left for another critique: carry out the fixes you have, then write your report with the last scorecard');
+      it?.next();
+      const round = it ? it.n - 1 : 0;
+      const signal = this.runSignal();
       say('Rendering the cut for the Critic…');
       await this.sceneFootage({say}).catch(() => {});
-      const out = await renderProject(this.dir, this.project, {quality: 'small', signal: this.abort.signal});
+      const [out, words] = await Promise.all([renderProject(this.dir, this.project, {quality: 'small', preview: true, signal}), this.spokenWords().catch(() => undefined)]);
       const file = path.join(this.dir, '.cache', 'critic', path.basename(out));
       fs.mkdirSync(path.dirname(file), {recursive: true});
       fs.renameSync(out, file);
+      // its own card and stop switch: on the caller's card its end marked the caller finished, and nothing could stop it
+      const critic = this.spawn('reviewer', 'Critic', {parent: agent, purpose: `${it?.label() ?? 'One'} critique`, model: agent.model});
+      const {abortController} = this.common(critic, '');
       try {
         await SP.master(file).catch(() => {});
-        const r = await CR.critique(file, {dir: this.dir, project: this.project, story: SP.readStory(this.dir), niche, query: focus ?? this.project.title, earshot: this.earshot, auth: this.auth, model: agent.model, round, say, drive: (st) => this.drive(agent, st)});
+        if (signal.aborted) throw new Error('Stopped');
+        const r = await CR.critique(file, {dir: this.dir, project: this.project, story: SP.readStory(this.dir), niche, query: focus ?? this.project.title, earshot: this.earshot, auth: this.auth, model: critic.model, round, words, say: (text) => this.update(critic, {type: 'text', text}), abortController, drive: (st) => this.drive(critic, st)});
+        if (it) it.passed = r.pass;
+        this.judgedClean = r.pass && r.scores.slop >= 8;
         this.log({agent: 'Critic', agentId: agent.id, role: 'reviewer', kind: 'note', detail: `Round ${round}: story ${r.scores.story}, overall ${r.scores.overall} → ${r.pass ? 'pass' : 'fix'}`});
-        return {pass: r.pass, scores: r.scores, story: r.story, roundsLeft: Math.max(0, CR.MAX_ROUNDS - round), fixes: CR.fixBrief(r), report: `notes/critic-${r.at}.json`};
+        return {pass: r.pass, scores: r.scores, story: r.story, iterationsLeft: it ? it.max - it.n : 0, fixes: CR.fixBrief(r), report: `notes/critic-${r.at}.json`};
+      } catch (err) {
+        if (critic.status === 'running') this.update(critic, {type: 'error', text: err.message});
+        throw err;
       } finally {
         fs.rmSync(file, {force: true});
       }
@@ -2796,15 +3047,21 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     if (parent || !this.slopAuto || this.slopRunning || this.closed || this.abort.signal.aborted) return;
     if (!this.project.clips.length) return;
     const findings = this.slopLint();
-    if (!findings.length && !DEEP_CHECK.has(kind)) return void this.log({agent: 'Slop Killer', role: 'slop', kind: 'note', detail: `Clean after ${kind} (lint)`});
+    // the Critic has just looked at every part of this cut and found it clean: no need to look again
+    if (!findings.length && (!DEEP_CHECK.has(kind) || this.judgedClean)) return void this.log({agent: 'Slop Killer', role: 'slop', kind: 'note', detail: `Clean after ${kind} (${this.judgedClean ? 'Critic and lint' : 'lint'})`});
     try {
-      await this.slopKill({reason: `${kind} finished`, findings});
+      await this.slopKill({reason: `${kind} finished`, findings, ms: FINAL_CHECK_MS});
     } catch {
       // shown on its card; a failed check never fails the job it followed
     }
   }
 
-  async slopKill({reason = 'a manual check', findings, parent} = {}) {
+  // one iteration: it looks, fixes and ends. After a job it gets the last minute of that job's ten.
+  async slopKill({ms = ITERATION_MS[0], ...args} = {}) {
+    return this.iterated({max: 1, ms}, () => this.slopKillRun(args));
+  }
+
+  async slopKillRun({reason = 'a manual check', findings, parent} = {}) {
     if (this.slopRunning) return {findings: [], summary: 'A slop check is already running'};
     this.slopRunning = true;
     const agent = this.spawn('slop', 'Slop Killer', {parent, purpose: reason});
@@ -2841,7 +3098,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   // The Director in charge of the reel: it makes the creative calls and runs the Editor, the Builders and the music team.
   // every top-level direct ends with the Slop Killer's check (afterJob skips nested runs)
   async directReel(args = {}) {
-    const r = await this.directReelRun(args);
+    const r = await this.iterated({}, () => this.directReelRun(args));
     await this.afterJob('direct', args);
     return r;
   }
@@ -2853,7 +3110,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     const say = (text) => this.update(agent, {type: 'text', text});
     const made = new Set(srcs);
     const allSrcs = () => [...made];
-    const shot = z.object({name: z.string(), durationInFrames: z.number().int().min(15), brief: z.string()});
+    const shot = z.object({name: z.string(), durationInFrames: z.number().int().min(15), start: z.number().int().min(0).optional().describe('Timeline frame where this scene comes in (its beat in the story plan). Default: right after the one before'), brief: z.string()});
     const keep = (t) => (t.name === 'generate_voiceover' ? {...t, handler: async (a) => {
       const r = await t.handler(a);
       const src = r.content?.[0]?.text && !r.isError && JSON.parse(r.content[0].text).src;
@@ -2868,8 +3125,8 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       // the soundtrack is the Director's call: it places, removes and mixes audio itself instead of sending it to a builder
       ...this.musicTools(agent).filter((t) => ['place_music', 'fit_music', 'shortlist_music'].includes(t.name)),
       ...this.timelineTools(agent, {pending: []}).filter((t) => ['add_clip', 'update_clip', 'delete_clips'].includes(t.name)),
-      tool('build_plan', 'Builders make every shot you write in parallel and the Reviewer audits them. at = timeline frame to insert at (default: the end).', {
-        title: z.string(), style: z.string().describe('The unified style: palette (hex), fonts, motion language, finish'), shots: z.array(shot).min(1), at: z.number().int().min(0).optional(),
+      tool('build_plan', 'Builders make every shot you write at the same time, and each looks at its own frames before it finishes. Give each shot its start frame from the story plan: over footage the scenes sit on their own Graphics layer above the cut, so it can run next to edit_timeline and soundtrack.', {
+        title: z.string(), style: z.string().describe('The unified style: palette (hex), fonts, motion language, finish'), shots: z.array(shot).min(1), at: z.number().int().min(0).optional().describe('Timeline frame for shots without a start (default: the end)'),
       }, guard(async ({title, style, shots, at}) => {
         // builders write motion graphics; a shot that is only a mix job (music, effects, ducking) can't be built
         const AUDIO = /\b(duck(ing|s)?|loudness|lufs|sfx|sound effects?|music (track|clip)s?|audio clips?|mix(ing)?|dB)\b/gi;
@@ -2880,27 +3137,32 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         });
         if (mixOnly.length) throw new Error(`${mixOnly.map((s) => s.name).join(', ')} ${mixOnly.length > 1 ? 'are' : 'is'} audio work, not a motion graphic. Do it yourself: delete_clips for old audio, place_music for the track, add_sfx (search or src) for effects, duck_music for the mix, inspect_media to check loudness.`);
         say(`Briefing Builders on ${shots.length} scenes…`);
-        await this.build({plan: {title, style, shots, assets: allSrcs()}, at, parent: agent});
-        return {built: shots.map((s) => s.name), timeline: JSON.parse(T.describe(this.project))};
+        const left = [];
+        await this.build({plan: {title, style, shots, assets: allSrcs()}, at, parent: agent, left});
+        const note = await this.checkpoint(agent, 'graphics', 'The motion graphics', 'the next step');
+        return {built: shots.length - left.length, ...(left.length && {notBuilt: left, next: 'These scenes are on the timeline without a finished graphic. Call build_plan again with only these names, or delete their clips.'}), ...this.reviewed(note), timeline: JSON.parse(T.describe(this.project))};
       })),
       tool('edit_timeline', 'The Editor cuts and assembles the timeline to your brief (moments, trims, order, text, transitions, effects, voice-over placement, fillers, beat sync, reframing) and watches its own cut.', {instruction: z.string()}, guard(async ({instruction}) => {
         say('Handing the cut to the Editor…');
         const r = await this.edit({instruction, directions, assets: allSrcs(), parent: agent});
-        return {report: r?.text ?? '', timeline: JSON.parse(T.describe(this.project))};
+        const note = await this.checkpoint(agent, 'cut', 'The cut', 'graphics and effects');
+        return {report: r?.text ?? '', ...this.reviewed(note), timeline: JSON.parse(T.describe(this.project))};
       })),
       tool('visual_direction', 'The Visual Director: watches the whole cut and decides which frames get which treatment (impact frames on hits, main-character aura, blank character frames, smooth slides, 3D sparkle titles), applies them within a budget and checks the result. Call it once, after the cut and the music are locked and before captions.', {
         brief: z.string().describe('The look you want, the hero, the moments that matter (seconds), how hard to push it'),
       }, guard(async ({brief: task}) => {
         say('Handing the frames to the Visual Director…');
         const r = await this.visualDirect({task, directions, parent: agent});
-        return {moments: r.moments, report: r.report, timeline: JSON.parse(T.describe(this.project))};
+        const note = await this.checkpoint(agent, 'effects', 'The effects pass', 'the finish');
+        return {moments: r.moments, report: r.report, ...this.reviewed(note), timeline: JSON.parse(T.describe(this.project))};
       })),
-      tool('soundtrack', 'The music team: the Music Researcher decides the soundtrack (trends, reference tracks, BPM, drops), the Soundtrack Finder gets a free openly licensed track that matches, lays it under the video ducked under the voice and lines up the drops. Describe the feel and the seconds where the music must hit.', {
+      tool('soundtrack', 'The Soundtrack Finder gets a free, openly licensed track that matches your words, lays it under the video ducked under the voice and lines its drop up with the payoff of the story plan. Name the mood, genre, tempo and instruments, vocals or not, and the seconds where the music must hit. It can run next to build_plan and edit_timeline.', {
         brief: z.string(), commercial: z.boolean().optional().describe('false only when the user says the video is non-commercial (allows NC licenses)'),
       }, guard(async ({brief: task, commercial = true}) => {
         say('Briefing the music team…');
         const r = await this.soundtrack({task, directions, parent: agent, commercial});
-        return {brief: r.brief, finder: r.report, timeline: JSON.parse(T.describe(this.project))};
+        const note = await this.checkpoint(agent, 'music', 'The music', 'the next step');
+        return {brief: r.brief, finder: r.report, ...this.reviewed(note), timeline: JSON.parse(T.describe(this.project))};
       })),
     ];
     tools.push(this.librarianTool(agent, say, (d) => (directions = [...directions, ...d])));
@@ -2924,7 +3186,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
   // It can look at media and its own cut, and create any specialist it needs on the fly.
   // every top-level orchestrate ends with the Slop Killer's check (afterJob skips nested runs)
   async orchestrate(args = {}) {
-    const r = await this.orchestrateRun(args);
+    const r = await this.iterated({prep: true}, () => this.orchestrateRun(args));
     await this.afterJob('orchestrate', args);
     return r;
   }
@@ -2939,6 +3201,13 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     const allSrcs = () => [...made];
     const caps = ['research', 'vision'];
     let board = [];
+    // the story is written from the user's own words while the Orchestrator reads them, instead of after it
+    const ahead = SP.readStory(this.dir) ? null : this.storyPlan({brief: goal, directions, parent: agent, assets: srcs});
+    ahead?.catch(() => {});
+    // and the footage is measured now, so the Editor's first look at it is instant
+    (async () => {
+      for (const m of this.project.media.filter((x) => x.type === 'video').slice(0, 8)) if (!this.runSignal().aborted) await measureMedia(this.dir, m).catch(() => {});
+    })();
     const tools = [
       tool('get_timeline', 'Tracks, clips, scenes and media on the timeline now.', {}, guard(async () => ({...JSON.parse(T.describe(this.project)), media: this.project.media.map(({src, type, duration, width, height, hasAudio}) => ({src, type, seconds: duration, width, height, hasAudio}))}))),
       tool('set_canvas', 'Change the project frame size, e.g. 1080x1920 for a vertical 9:16 reel, 1920x1080 for 16:9, 1080x1080 for square.', {width: z.number().int().min(144).max(4096), height: z.number().int().min(144).max(4096)}, guard(async ({width, height}) => {
@@ -2968,7 +3237,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       this.librarianTool(agent, say, (d) => (directions = [...directions, ...d])),
       this.tasteTool(agent, say),
       ...this.addonTools(agent, say),
-      this.storyTool(agent, say, (d) => (directions = [...directions, ...d]), allSrcs),
+      this.storyTool(agent, say, (d) => (directions = [...directions, ...d]), allSrcs, ahead),
       this.criticTool(agent, say),
       tool('set_tasks', 'Publish or update the task board: every task with its owner and status. Call it after dividing the goal and again as tasks finish.', {
         tasks: z.array(z.object({title: z.string(), owner: z.enum(['director', 'editor', 'builders', 'music', 'visual', 'specialist', 'orchestrator']), detail: z.string().optional(), status: z.enum(['todo', 'doing', 'done', 'blocked']).optional()})).min(1).max(20),
@@ -2985,6 +3254,9 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         brief: z.string().describe('The goal in the user\'s words, format, length, platform, research findings, reference breakdown, asset paths'),
         tasks: z.array(z.object({title: z.string(), owner: z.string(), detail: z.string().optional()})).optional().describe('Default: every open task on the board'),
       }, guard(async ({brief, tasks}) => {
+        const plan = (await ahead?.catch(() => null))?.plan;
+        if (plan && !directions.some((d) => d.title.startsWith('Story plan'))) directions = [...directions, {title: 'Story plan (story.json)', prompt: SY.storyCard(plan)}];
+        if (this.iter?.n === 0) this.iter.next(); // preparation is over
         say('Handing the reel to the Director…');
         const open = tasks ?? board.filter((t) => t.status !== 'done');
         const report = await this.directReel({brief, tasks: open, directions, assets: allSrcs(), parent: agent});

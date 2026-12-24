@@ -2,7 +2,7 @@ import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'reac
 import {createPortal} from 'react-dom';
 import {Icon} from './Icon';
 import {Avatar} from './Avatar';
-import {Agent, AgentEvent, call, currentRun, modelLabel} from '../api';
+import {Agent, AgentEvent, call, currentRun, modelFamily, modelLabel} from '../api';
 import {Sentinel} from './Virtual';
 
 type Run = <T>(p: Promise<T>) => Promise<T | undefined>;
@@ -223,7 +223,7 @@ export function AgentView({a, agents, run, onClose, onRetry, onOpen, inline, onD
             <Avatar agent={a} size={84} />
             <h2>{a.name}</h2>
             <div className="ax-tags">
-              <span className={`model ${modelLabel(a.model).toLowerCase()}`}>{modelLabel(a.model)}</span>
+              <span className={`model ${modelFamily(a.model)}`}>{modelLabel(a.model)}</span>
               <span className={`ax-state ${state}`}><i />{stateLabel}</span>
             </div>
             <div className="ax-role muted small">{a.capabilities?.length ? a.capabilities.join(' · ') : a.role}</div>
@@ -255,7 +255,7 @@ export function AgentView({a, agents, run, onClose, onRetry, onOpen, inline, onD
             <button className="ax-head" onClick={onDetails} title="Open the agent's details">
               <Avatar agent={a} size={30} />
               <span className="grow ellipsis"><b>{a.name}</b><em className="ellipsis">{a.purpose ?? (a.capabilities?.length ? a.capabilities.join(' · ') : a.role)}</em></span>
-              <span className={`model ${modelLabel(a.model).toLowerCase()}`}>{modelLabel(a.model)}</span>
+              <span className={`model ${modelFamily(a.model)}`}>{modelLabel(a.model)}</span>
               <span className={`ax-state ${state}`}><i />{stateLabel}</span>
               <span className="ax-head-meta">{dur(secs)} · {nTools} steps{nRuns > 1 ? ` · ${nRuns} runs` : ''}</span>
               <span className="ax-head-more">Details <Icon name="chevronRight" size={12} /></span>

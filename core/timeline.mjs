@@ -351,8 +351,8 @@ export const describe = (p) =>
     tracks: p.tracks.map((t) => ({id: t.id, kind: t.kind, name: t.name, ...(t.muted && {muted: true}), ...(t.hidden && {hidden: true})})),
     clips: [...p.clips]
       .sort((a, b) => a.start - b.start)
-      .map(({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale, name, brief, fit, speed, transitionIn, motion, role, duck, words, captionStyle, fx, textFx, matteOf, keys, origin, ramp}) =>
-        Object.fromEntries(Object.entries({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale: scale === 1 ? undefined : scale, name, brief, fit, speed, transitionIn, motion, role, duck, captionStyle, words: words ? `${words.length} words` : undefined, fx, textFx, matteOf, keys, origin, ramp}).filter(([, v]) => v !== undefined))),
+      .map(({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale, name, brief, fit, speed, transitionIn, motion, role, duck, words, captionStyle, fx, textFx, matteOf, keys, origin, ramp, backdrop}) =>
+        Object.fromEntries(Object.entries({id, track, type, start, duration, scene, src, text, trimBefore, volume, opacity, scale: scale === 1 ? undefined : scale, name, brief, fit, speed, transitionIn, motion, role, duck, captionStyle, words: words ? `${words.length} words` : undefined, fx, textFx, matteOf, keys, origin, ramp, backdrop}).filter(([, v]) => v !== undefined))),
     ...(p.characters?.length && {characters: p.characters}),
   });
 

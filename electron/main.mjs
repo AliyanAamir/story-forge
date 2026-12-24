@@ -1,4 +1,4 @@
-import {app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell} from 'electron';
+import {app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, safeStorage, session, shell} from 'electron';
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {Studio, ROLE_MODELS} from '../core/studio.mjs';
 import * as P from '../core/project.mjs';
 import {ping, AVAILABLE_MODELS, PERSONAS, setFablePlan} from '../core/agent.mjs';
-import {MODEL_MAP, TASK_MODELS, MAP_VERSION} from '../core/models.mjs';
+import {MODEL_MAP, TASK_MODELS, MAP_VERSION, savedModels, upgradeModel} from '../core/models.mjs';
 import {loadLibrary, syncLibrary, removeReference, ensureThumbs} from '../core/library.mjs';
 import * as S from '../core/skills.mjs';
 import * as Space from '../core/space.mjs';
@@ -30,6 +30,20 @@ import {makingOf, savePlaybook} from '../core/makingof.mjs';
 import {Earshot} from '../core/earshot.mjs';
 import * as TB from '../core/taste.mjs';
 import * as AD from '../core/addons.mjs';
+
+// The Mac must not fall asleep while agents or renders are working: an idle sleep on battery freezes the whole
+// session (cut-outs, renders and the model's replies) until someone opens the lid again. The screen may still dim.
+let awake = null;
+setInterval(() => {
+  let busy = false;
+  try {
+    // a run that is waiting for the user's answer is not working: the Mac may sleep until they are back
+    const all = [...(studio?.agents?.values() ?? [])];
+    busy = !!studio && ((all.some((a) => a.status === 'running') && !all.some((a) => a.question)) || (studio.queue?.jobs ?? []).some((j) => j.status === 'running'));
+  } catch {}
+  if (busy && awake == null) awake = powerSaveBlocker.start('prevent-app-suspension');
+  else if (!busy && awake != null) (powerSaveBlocker.stop(awake), (awake = null));
+}, 5000);
 // one local Earshot process for the whole app (its listening models load once)
 const earshot = new Earshot();
 
@@ -172,9 +186,9 @@ function readSettings() {
   try {
     s = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
   } catch {}
-  // models saved under an older routing map (when every role was pinned to Opus) start from the current map
-  const models = s.modelMap === MAP_VERSION ? s.models ?? {} : {};
-  return {concurrency: s.concurrency ?? 3, models, modelMap: MAP_VERSION, fablePlan: s.fablePlan === true, customAgents: s.customAgents ?? [], disabledSkills: s.disabledSkills ?? [], rules: s.rules ?? {}, slopAuto: s.slopAuto !== false};
+  // saved choices are read with the routing map they were made under (core/models.mjs)
+  const models = savedModels(s);
+  return {concurrency: s.concurrency ?? 5, models, modelMap: MAP_VERSION, fablePlan: s.fablePlan === true, customAgents: (s.customAgents ?? []).map((a) => ({...a, model: upgradeModel(a.model, s.modelMap)})), disabledSkills: s.disabledSkills ?? [], rules: s.rules ?? {}, slopAuto: s.slopAuto !== false, stepByStep: s.stepByStep === true};
 }
 function applySettings() {
   const s = readSettings();
@@ -184,6 +198,7 @@ function applySettings() {
   studio.disabledSkills = s.disabledSkills;
   studio.rules = s.rules;
   studio.slopAuto = s.slopAuto;
+  studio.stepByStep = s.stepByStep;
   for (const r of ROLES) studio.models[r] = s.models[r] ?? ROLE_MODELS[r];
 }
 
@@ -241,7 +256,7 @@ const handlers = {
     studio.epidemic = await epidemic();
     studio.earshot = earshot;
     applySettings();
-    for (const ev of ['project', 'agent', 'agents-cleared', 'scenes', 'plan', 'gesture', 'ask', 'queue', 'library-changed', 'canvas', 'story']) studio.on(ev, (d) => send(ev, d));
+    for (const ev of ['project', 'agent', 'agents-cleared', 'scenes', 'plan', 'gesture', 'ask', 'queue', 'library-changed', 'canvas', 'story', 'clock']) studio.on(ev, (d) => send(ev, d));
     // a question from an agent should reach the user even when Storyforge is in the background
     studio.on('ask', () => alive() && !win.isFocused() && (app.dock?.bounce('critical'), win.flashFrame(true)));
     preview = await startPreview(dir, {getProject: () => studio.project});
@@ -732,14 +747,16 @@ Rules: wires go from earlier to later steps, never in a loop. Mark the inputs th
     }
     return {ok: false, error: 'No response'};
   },
+  'job:clock': () => studio?.iter?.face() ?? null,
   'settings:get': () => {
     const s = readSettings();
     return {...s, models: {...ROLE_MODELS, ...s.models}, available: AVAILABLE_MODELS, recommended: MODEL_MAP, tasks: TASK_MODELS};
   },
-  'settings:set': ({concurrency, models, slopAuto, fablePlan} = {}) => {
+  'settings:set': ({concurrency, models, slopAuto, fablePlan, stepByStep} = {}) => {
     const s = readSettings();
     if (typeof slopAuto === 'boolean') s.slopAuto = slopAuto;
     if (typeof fablePlan === 'boolean') s.fablePlan = fablePlan;
+    if (typeof stepByStep === 'boolean') s.stepByStep = stepByStep;
     if (Number.isInteger(concurrency)) s.concurrency = Math.min(8, Math.max(1, concurrency));
     // only real choices are saved; a role left on the recommended model follows the map when it changes
     if (models && typeof models === 'object') for (const r of ROLES) if (AVAILABLE_MODELS.includes(models[r])) models[r] === ROLE_MODELS[r] ? delete s.models[r] : (s.models[r] = models[r]);

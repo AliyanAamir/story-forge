@@ -83,11 +83,44 @@ const levelAt = (peaks, t, span = 0.1) => {
   return w.length ? w.reduce((x, y) => x + y, 0) / w.length : 0;
 };
 
+const inspectDir = (dir, src) => path.join(dir, '.cache', 'inspect', path.basename(src).replace(/\W+/g, '_'));
+const stamp = (file) => {
+  const st = fs.statSync(file);
+  return `v1:${st.size}:${Math.round(st.mtimeMs)}`;
+};
+
+// What a media file is like all the way through: quiet spots, shots, motion. The slow part of looking at footage
+// (it decodes the whole file), so it is measured once per file and kept; two agents asking at once share one pass.
+const measuring = new Map();
+export function measureMedia(dir, media) {
+  const file = path.join(dir, 'public', media.src), kept = path.join(inspectDir(dir, media.src), 'measured.json');
+  const key = stamp(file);
+  try {
+    const had = JSON.parse(fs.readFileSync(kept, 'utf8'));
+    if (had.key === key) return Promise.resolve(had);
+  } catch {}
+  const id = `${file}:${key}`;
+  if (!measuring.has(id)) measuring.set(id, (async () => {
+    const duration = media.duration || (await probe(file)).duration;
+    const sound = !!media.hasAudio || media.type === 'audio';
+    const [quiet, seen] = await Promise.all([
+      sound ? silences(file) : null,
+      media.type === 'video' ? motionProfile(file, duration).then((p) => shotsFrom(p, duration)) : null,
+      sound && waveform(dir, path.basename(media.src)).catch(() => {}),
+    ]);
+    const r = {key, duration, silences: quiet, ...seen};
+    fs.mkdirSync(path.dirname(kept), {recursive: true});
+    fs.writeFileSync(kept, JSON.stringify(r));
+    return r;
+  })().finally(() => measuring.delete(id)));
+  return measuring.get(id);
+}
+
 // One media file: frames to look at, shots, motion, and quiet spots where a cut will not clip a word.
 export async function inspectMedia(dir, media, {frames: maxFrames = 10, from = 0, to} = {}) {
   const file = path.join(dir, 'public', media.src);
   if (!fs.existsSync(file)) throw new Error(`No file for ${media.src}`);
-  const outDir = path.join(dir, '.cache', 'inspect', path.basename(media.src).replace(/\W+/g, '_'));
+  const outDir = inspectDir(dir, media.src);
   fs.mkdirSync(outDir, {recursive: true});
   if (media.type === 'image') {
     const info = await probe(file).catch(() => ({}));
@@ -95,17 +128,14 @@ export async function inspectMedia(dir, media, {frames: maxFrames = 10, from = 0
     await ff('ffmpeg', ['-v', 'error', '-y', '-i', file, '-vf', 'scale=512:-2', '-frames:v', '1', f]);
     return {summary: {src: media.src, type: 'image', width: info.width, height: info.height}, images: [jpeg(f)]};
   }
-  const duration = media.duration || (await probe(file)).duration;
+  const known = await measureMedia(dir, media);
+  const duration = known.duration;
   const end = Math.min(to ?? duration, duration);
   const summary = {src: media.src, type: media.type, seconds: r2(duration), width: media.width, height: media.height, hasAudio: !!media.hasAudio || media.type === 'audio'};
-  if (summary.hasAudio) {
-    summary.silences = (await silences(file)).filter((s) => (s.end ?? duration) > from && s.start < end);
-    await waveform(dir, path.basename(media.src)).catch(() => {});
-  }
+  if (summary.hasAudio) summary.silences = (known.silences ?? []).filter((s) => (s.end ?? duration) > from && s.start < end);
   const images = [];
   if (media.type === 'video') {
-    const prof = await motionProfile(file, duration);
-    const {shots, motion} = shotsFrom(prof, duration);
+    const {shots, motion} = known;
     summary.shots = shots.filter((s) => s.end > from && s.start < end);
     summary.motionPerSecond = motion.slice(Math.floor(from), Math.ceil(end));
     summary.motionNote = 'motionPerSecond: average % of the picture changing each second; peaks are action, near 0 is a static or dead moment.';
@@ -115,20 +145,29 @@ export async function inspectMedia(dir, media, {frames: maxFrames = 10, from = 0
     const picked = [...new Set(times.map(r2))].sort((a, b) => a - b);
     const n = Math.min(maxFrames, picked.length);
     const chosen = [...new Set(Array.from({length: n}, (_, i) => picked[Math.floor((i * picked.length) / n)]))];
-    summary.frames = [];
-    for (const t of chosen) {
-      const f = path.join(outDir, `t${t.toFixed(2)}.jpg`);
-      await ff('ffmpeg', ['-v', 'error', '-y', '-ss', t.toFixed(2), '-i', file, '-frames:v', '1', '-vf', 'scale=384:-2', f]).catch(() => {});
-      if (fs.existsSync(f)) (summary.frames.push(t), images.push(jpeg(f)));
-    }
+    const mark = known.key.replace(/\W+/g, '-'); // a replaced file never shows its old frames
+    const stills = chosen.map((t) => ({t, f: path.join(outDir, `t${t.toFixed(2)}-${mark}.jpg`)}));
+    const todo = stills.filter((s) => !fs.existsSync(s.f));
+    await Promise.all(Array.from({length: 4}, async () => {
+      for (let s; (s = todo.shift()); ) await ff('ffmpeg', ['-v', 'error', '-y', '-ss', s.t.toFixed(2), '-i', file, '-frames:v', '1', '-vf', 'scale=384:-2', s.f]).catch(() => {});
+    }));
+    const got = stills.filter((s) => fs.existsSync(s.f));
+    summary.frames = got.map((s) => s.t);
+    images.push(...got.map((s) => jpeg(s.f)));
     summary.framesNote = `The images below are, in order, the source at ${summary.frames.map((t) => `${t}s`).join(', ')}.`;
   }
   return {summary, images};
 }
 
 // What the cut looks like: stills on both sides of every cut plus regular samples, and mechanical problems.
-export async function watchTimeline(dir, project, {from = 0, to, max = 16} = {}) {
+// at = exact frames to look at (several spots of the cut in one render) instead of sampling a range
+export async function watchTimeline(dir, project, {from = 0, to, max = 16, at, signal} = {}) {
   const total = Math.max(1, ...project.clips.map((c) => c.start + c.duration));
+  if (at?.length) {
+    at = [...new Set(at.map((f) => Math.max(0, Math.min(Math.round(f), total - 1))))].sort((a, b) => a - b);
+    from = at[0];
+    to = at[at.length - 1] + 1;
+  }
   const end = Math.min(to ?? total, total);
   const hidden = new Set(project.tracks.filter((t) => t.hidden).map((t) => t.id));
   const visual = project.clips.filter((c) => VISUAL.includes(c.type) && !hidden.has(c.track));
@@ -144,8 +183,9 @@ export async function watchTimeline(dir, project, {from = 0, to, max = 16} = {})
     const cutPick = cuts.length > keep ? Array.from({length: keep}, (_, i) => cuts[Math.floor(i * every)]) : cuts;
     frames = [...new Set(cutPick.flatMap((c) => [c - 1, c]))].sort((a, b) => a - b).slice(0, max);
   }
+  if (at?.length) frames = at;
   const issues = review(dir, project, {from, end});
-  const stills = await renderStills(dir, project, frames);
+  const stills = await renderStills(dir, project, frames, {signal});
   const sec = (f) => r2(f / project.fps);
   return {
     summary: {

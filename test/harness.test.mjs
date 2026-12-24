@@ -56,12 +56,14 @@ test('the balance tool is one that needs no arguments', () => {
   assert.equal(balanceTool(tools).name, 'get_balance');
 });
 
-test('only the Orchestrator prefers Fable, and a blocked model falls back', () => {
-  assert.deepEqual(Object.entries(MODELS).filter(([, m]) => m.includes('fable')).map(([k]) => k), ['orchestrator']);
+test('nothing needs Fable by default, and a blocked model falls back step by step', () => {
+  assert.deepEqual(Object.values(MODELS).filter((m) => m.includes('fable')), []);
+  assert.equal(runnableModel('claude-fable-5-2'), 'claude-opus-5-6');
+  blockedModels.add('claude-opus-5-6');
+  assert.equal(runnableModel('claude-fable-5-2'), 'claude-opus-5-5');
   blockedModels.add('claude-opus-5-5');
   assert.equal(runnableModel('claude-fable-5-2'), 'claude-sonnet-5-5');
-  blockedModels.delete('claude-opus-5-5');
-  assert.equal(runnableModel('claude-fable-5-2'), 'claude-opus-5-5');
+  blockedModels.clear();
 });
 
 test('usage sums every model a run called', () => {

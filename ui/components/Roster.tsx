@@ -103,7 +103,7 @@ export function Card({member: m, busy, settings, run, onClose, inline = false}: 
         <div className="ap-models" role="radiogroup">
           {settings.available.map((x) => {
             const label = modelLabel(x);
-            const note = /opus/i.test(label) ? 'Most capable' : /sonnet/i.test(label) ? 'Balanced' : /haiku/i.test(label) ? 'Fastest' : /fable/i.test(label) ? 'Frontier' : '';
+            const note = label === 'Opus 5.5' ? 'Previous Opus' : /opus/i.test(label) ? 'Most capable' : /sonnet/i.test(label) ? 'Balanced' : /haiku/i.test(label) ? 'Fastest' : /fable/i.test(label) ? 'Frontier' : '';
             return (
               <button key={x} role="radio" aria-checked={model === x} className={model === x ? 'on' : ''} onClick={() => model !== x && setModel(x)}>
                 <b>{label}</b>{note && <span>{note}</span>}

@@ -5,7 +5,7 @@ import {AgentView, QuestionBox} from './AgentView';
 import {useInfinite} from './Virtual';
 import {ContextMenu, MenuItem, MenuState} from './ContextMenu';
 import {completeLocal, remember, SuggestCtx} from '../suggest';
-import {Agent, AGENT_CAPS, agentColor, call, currentRun, on, Clip, Direction, LibraryItem, linksIn, modelLabel, Plan, platformOf, Project, projectDuration, Role, ROLE_NAME, saveSettings, Settings} from '../api';
+import {Agent, AGENT_CAPS, agentColor, call, currentRun, JobClock, on, Clip, Direction, LibraryItem, linksIn, modelFamily, modelLabel, Plan, platformOf, Project, projectDuration, Role, ROLE_NAME, saveSettings, Settings} from '../api';
 
 type Props = {
   agents: Agent[]; project: Project; selection: Clip[]; directions: Direction[]; setDirections: (d: Direction[]) => void; getFrame: () => number;
@@ -29,6 +29,31 @@ const BUILTIN = [
 ];
 type Mention = {name: string; desc: string; model: string; custom: boolean};
 type Pickable = {kind: 'style'; item: LibraryItem} | {kind: 'link'; url: string; platform: string} | {kind: 'asset'; src: string; type: string};
+
+// The running job's clock: which iteration it is in and the time left. Only this chip redraws each second.
+function ClockChip() {
+  const [clock, setClock] = useState<JobClock | null>(null);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    call<JobClock | null>('job:clock').then(setClock, () => {});
+    return on('clock', setClock);
+  }, []);
+  useEffect(() => {
+    if (!clock || clock.paused) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [clock]);
+  if (!clock) return null;
+  const left = clock.endsAt === null ? clock.left : Math.max(0, clock.endsAt - Date.now());
+  const s = Math.ceil(left / 1000);
+  const time = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  return (
+    <span className={`ap-clock ${clock.paused ? 'paused' : ''}`} title={`${clock.label}, ${clock.paused ? 'waiting for your answer' : `${time} left`}. The next one starts by itself.`}>
+      <i style={{transform: `scaleX(${clock.of ? Math.min(1, left / clock.of) : 0})`}} />
+      <b>{clock.n ? `${clock.n}/${clock.max}` : 'Prep'}</b><span>{clock.paused ? 'your turn' : time}</span>
+    </span>
+  );
+}
 
 export const AgentPanel = memo(function AgentPanel({agents, project, selection, directions, setDirections, getFrame, run, toast, onFinished, focus, onCollapse, view, onView, autoBrief, previewUrl, onDragHeader, onSwap, side = 'right'}: Props) {
   const input = useRef<HTMLTextAreaElement>(null);
@@ -361,6 +386,7 @@ export const AgentPanel = memo(function AgentPanel({agents, project, selection, 
       {onDragHeader && !full && <span className="grip"><Icon name="grip" size={14} /></span>}
       <span className="ap-h-title">Agents</span>
       {agents.length > 0 && <span className="ap-h-count" title={`${nRunning} working, ${agents.length} in this project`}>{nRunning ? <><i />{nRunning} working</> : `${agents.length}`}</span>}
+      {nRunning > 0 && <ClockChip />}
       <span className="spacer" />
       {running && <button className="icon danger" title="Stop all agents" onClick={() => call('agent:stop')}><Icon name="stop" size={14} /></button>}
       {agents.some((a) => a.status !== 'running') && <button className="icon" title="Clear finished agents" onClick={() => (call('agents:clear'), setViewing(null))}><Icon name="trash" size={14} /></button>}
@@ -786,7 +812,7 @@ function AgentCard({a, run, selected, depth = 0, onOpen, onRetry, onMenu}: {a: A
       <div className="row">
         <Avatar agent={a} size={depth ? 26 : 32} />
         <div className="agent-meta">
-          <div className="agent-name"><b className="ellipsis" title={a.name}>{a.name}</b><span className={`model ${modelLabel(a.model).toLowerCase()}`}>{modelLabel(a.model)}</span></div>
+          <div className="agent-name"><b className="ellipsis" title={a.name}>{a.name}</b><span className={`model ${modelFamily(a.model)}`}>{modelLabel(a.model)}</span></div>
           <div className="ac-sub ellipsis" title={a.purpose}>{a.role === 'specialist' ? `${a.capabilities?.length ? a.capabilities.join(' · ') : 'Specialist'}` : ROLE_LABEL[a.role]}</div>
         </div>
         <span className="spacer" />

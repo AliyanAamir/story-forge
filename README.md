@@ -5,8 +5,10 @@ A macOS video editor with a team of Claude agents built in. Edit footage on a mu
 ## What it does
 
 - **Timeline editor.** Video, image, text, audio and motion-graphic clips on any number of video and audio tracks. Move, trim, split, ripple delete, duplicate, snap, hide, mute and lock tracks, set opacity, scale, position, volume and fades, and undo/redo everything.
-- **Generate.** Write a brief and pick presets to blend. The **Director** (Claude Fable 5.2) returns a shot list you can edit and approve. **Builders** (Claude Opus 5.5) build each scene in parallel as HyperFrames scenes (HTML + GSAP). The **Reviewer** (Fable) renders frames, inspects them, and sends fixes back once.
-- **Edit.** The **Editor** (Opus) changes the timeline through the same operations you use (it can't break the rules your own edits follow). It can call Builders for new titles, lower thirds and overlays.
+- **A whole video in five to ten minutes.** Give the **Orchestrator** a goal. The story plan starts at once from your footage's transcript and your own reference reels; the **Director** then runs the Editor, the Builders and the soundtrack side by side, a **Critic** scores the render, and the fixes go in. The job runs in at most three iterations on one clock (`core/iterations.mjs`), shown in the agent panel, and ends inside ten minutes.
+- **Generate.** Write a brief and pick presets to blend. The **Director** returns a shot list you can edit and approve. **Builders** build each scene in parallel as HyperFrames scenes (HTML + GSAP). The **Reviewer** renders frames, inspects them, and sends fixes back once.
+- **Models.** Claude Opus 5.6 for planning, taste and scene code, Sonnet 5.5 for everyday edits and checks, Haiku 5.5 for short jobs; Settings changes the model of any role (`core/models.mjs`). Opus 5.6 needs an account with 30-day data retention; without it, those jobs run on Opus 5.5.
+- **Edit.** The **Editor** changes the timeline through the same operations you use (it can't break the rules your own edits follow). It can call Builders for new titles, lower thirds and overlays.
 - **Multi-cursor.** While an agent acts, its named, coloured cursor glides to the clip it is changing, on the timeline and on the preview, and clicks; several agents show at once. No cursors sit idle.
 - **Edit inside motion graphics.** Double-click a motion graphic in the preview to enter it: click any element, drag to move, drag a corner to resize, double-click to retype, and change colour, size, weight or opacity from its toolbar. Edits save into the scene file and undo like any other edit.
 - **Prompt library.** 16 original presets in 11 categories. **Sync prompt-motion.com** pulls that gallery's prompts into a local library with creator credit.
@@ -43,6 +45,7 @@ npm run dev        # build the UI and start Electron
 npm test           # timeline engine tests
 npm run dist       # build release/Storyforge-<version>-arm64.dmg
 node scripts/e2e.mjs   # full agent run against your Claude login (uses real usage)
+node scripts/loop-check.mjs <project folder>   # the whole creation loop, timed, with a scripted model (no login)
 ```
 
 Layout: `electron/` (main process, preload), `core/` (timeline engine, agents, project, compose and render, preview, library), `ui/` (React renderer), `template/` (new-project template and the scene kit in `template/kit/`), `presets/`, `assets/fonts/` (the curated fonts, from `scripts/gen-fonts.mjs`).

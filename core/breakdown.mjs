@@ -76,7 +76,7 @@ export function readInfo(file) {
   }
 }
 
-export async function analyzeReference(dir, file, {say = () => {}} = {}) {
+export async function analyzeReference(dir, file, {say = () => {}, max} = {}) {
   const info = await P.probe(file);
   if (!info.hasVideo || !info.duration) throw new Error('That file has no video to study');
   const folder = path.join(dir, '.cache', 'refs', path.basename(file).replace(/\W+/g, '_'));
@@ -105,13 +105,13 @@ export async function analyzeReference(dir, file, {say = () => {}} = {}) {
   const onBeat = cuts.filter((c) => audio.beats.some((b) => Math.abs(b - c) <= 2 / RATE));
   const shots = [0, ...cuts].map((s, i, all) => ({start: s, end: +(all[i + 1] ?? info.duration).toFixed(2)}));
   say(`Found ${cuts.length} cuts${audio.bpm ? `, ${audio.bpm} BPM` : ''}${audio.drops.length ? `, drops at ${audio.drops.join('s, ')}s` : ''}. Grabbing frames…`);
-  const moments = pickMoments({duration: info.duration, cuts, drops: audio.drops, flashes});
-  const frames = [];
-  for (const [i, mo] of moments.entries()) {
-    const f = path.join(folder, `m${String(i).padStart(2, '0')}-${mo.at.toFixed(2)}s.jpg`);
-    await P.ff('ffmpeg', ['-v', 'error', '-y', '-ss', mo.at.toFixed(3), '-i', file, '-frames:v', '1', '-vf', 'scale=360:-2', f]).catch(() => {});
-    if (fs.existsSync(f)) frames.push({file: f, ...mo});
-  }
+  const moments = pickMoments({duration: info.duration, cuts, drops: audio.drops, flashes}, max);
+  const grabbed = moments.map((mo, i) => ({file: path.join(folder, `m${String(i).padStart(2, '0')}-${mo.at.toFixed(2)}s.jpg`), ...mo}));
+  const todo = [...grabbed];
+  await Promise.all(Array.from({length: 6}, async () => {
+    for (let f; (f = todo.shift()); ) await P.ff('ffmpeg', ['-v', 'error', '-y', '-ss', f.at.toFixed(3), '-i', file, '-frames:v', '1', '-vf', 'scale=360:-2', f.file]).catch(() => {});
+  }));
+  const frames = grabbed.filter((f) => fs.existsSync(f.file));
   if (!frames.length) throw new Error('Could not read frames from that video');
   return {
     ...info,

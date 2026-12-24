@@ -33,6 +33,7 @@ export async function toJpeg(src, out, {side = MAX_SIDE} = {}) {
 // The model-ready copy of an image file, cached by its bytes.
 export async function viewable(file) {
   const st = fs.statSync(file);
+  if (/\.jpe?g$/i.test(file) && st.size < 200_000) return file; // a still or thumb the app made is small enough as it is
   const key = crypto.createHash('sha1').update(`${path.resolve(file)}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 16);
   const out = path.join(cacheDir(), `${key}.jpg`);
   return fs.existsSync(out) ? out : toJpeg(file, out);
@@ -41,9 +42,9 @@ export async function viewable(file) {
 export const imageBlock = (jpg) => ({type: 'image', source: {type: 'base64', media_type: 'image/jpeg', data: fs.readFileSync(jpg).toString('base64')}});
 
 // [{file, label}] → [text, image, text, image, ...] content blocks; unreadable files are named, not fatal
-export async function imageBlocks(images = []) {
+export async function imageBlocks(images = [], max = MAX_IMAGES) {
   const out = [];
-  for (const im of images.slice(0, MAX_IMAGES)) {
+  for (const im of images.slice(0, max)) {
     try {
       const jpg = await viewable(im.file);
       out.push({type: 'text', text: im.label ?? path.basename(im.file)}, imageBlock(jpg));

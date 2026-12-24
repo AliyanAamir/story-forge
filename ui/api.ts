@@ -46,13 +46,20 @@ export const op = (name: string, args: object) => call<string | string[] | null>
 
 export const end = (c: Clip) => c.start + c.duration;
 export const projectDuration = (p: Project) => Math.max(0, ...p.clips.map(end));
-export const modelLabel = (m: string) => (m.includes('fable') ? 'Fable' : m.includes('opus') ? 'Opus' : m.includes('sonnet') ? 'Sonnet' : m.includes('haiku') ? 'Haiku' : m);
+// "claude-opus-5-6" → "Opus 5.6"; the family ("opus") picks the colour
+export const modelFamily = (m: string) => m.match(/fable|opus|sonnet|haiku/)?.[0] ?? '';
+export const modelLabel = (m: string) => {
+  const [, family, version] = m.match(/(fable|opus|sonnet|haiku)-(\d+(?:-\d{1,2})?)(?!\d)/) ?? [];
+  return family ? `${family[0].toUpperCase()}${family.slice(1)} ${version.replace('-', '.')}` : m;
+};
+// what the running job's clock says (core/iterations.mjs face())
+export type JobClock = {n: number; max: number; label: string; left: number; of: number; endsAt: number | null; paused: boolean};
 export type Role = 'orchestrator' | 'director' | 'builder' | 'reviewer' | 'editor' | 'scout' | 'specialist' | 'music' | 'soundtrack' | 'visual' | 'slop';
 export type CustomAgent = {name: string; instructions: string; model: string; capabilities?: string[]};
 // what each ability unlocks for a saved @agent (no list = everything)
 export const AGENT_CAPS: Record<string, string> = {timeline: 'Cut, trim, add clips, captions, music, transitions', vision: 'Watch footage and the cut, transcribe, find moments', audio: 'Voice-over, sound levels, music ducking', motion: 'Have Builders make animated scenes', product: 'Cut people and products out of images', research: 'Search and read the web for trends'};
 export type ModelPick = {model: string; why: string};
-export type Settings = {concurrency: number; models: Record<Role, string>; available: string[]; recommended?: Partial<Record<Role, ModelPick>>; tasks?: Record<string, ModelPick>; fablePlan?: boolean; customAgents: CustomAgent[]; disabledSkills: string[]; rules: Partial<Record<Role, string>>; slopAuto?: boolean};
+export type Settings = {concurrency: number; models: Record<Role, string>; available: string[]; recommended?: Partial<Record<Role, ModelPick>>; tasks?: Record<string, ModelPick>; fablePlan?: boolean; stepByStep?: boolean; customAgents: CustomAgent[]; disabledSkills: string[]; rules: Partial<Record<Role, string>>; slopAuto?: boolean};
 export type Skill = {id: string; name: string; description: string; builtin: boolean; source: string | null; enabled: boolean; roles?: string[]};
 export const ROLE_NAME: Record<Role, string> = {orchestrator: 'Orchestrator', director: 'Director', builder: 'Builders', reviewer: 'Reviewer', editor: 'Editor', scout: 'Scout', specialist: 'Specialists', music: 'Music Researcher', soundtrack: 'Soundtrack Finder', visual: 'Visual Director', slop: 'Slop Killer'};
 

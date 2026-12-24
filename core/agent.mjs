@@ -2,8 +2,9 @@ import {query} from '@anthropic-ai/claude-agent-sdk';
 import {PRODUCT_RULES} from './visuals.mjs';
 import {FONTS, FONT_GUIDE} from './fonts.mjs';
 import {SLOP_RULES} from './slop.mjs';
+import {ITERATION_RULES, PREP_MS} from './iterations.mjs';
 import {imageBlocks, assetImages, MAX_IMAGES} from './images.mjs';
-import {MODEL_MAP as M, TASK_MODELS, AVAILABLE_MODELS, FABLE, OPUS, SONNET} from './models.mjs';
+import {MODEL_MAP as M, TASK_MODELS, AVAILABLE_MODELS, FABLE, OPUS, OPUS_55, SONNET} from './models.mjs';
 
 // icon names the kit draws (template/kit/icons.js); kept in step by a test
 export const ICON_NAMES = ['check', 'x', 'dot', 'plus', 'minus', 'arrow-right', 'arrow-up-right', 'arrow-down', 'trending-up', 'trending-down', 'alert', 'bug', 'clock', 'hourglass', 'code', 'file-code', 'terminal', 'database', 'server', 'cloud', 'cpu', 'layers', 'package', 'puzzle', 'refresh', 'rocket', 'wrench', 'hammer', 'trash', 'dollar', 'wallet', 'search', 'scan', 'clipboard-check', 'shield', 'lock', 'zap', 'flame', 'gauge', 'target', 'lightbulb', 'sparkles', 'star', 'users', 'user', 'settings', 'git-branch', 'chart-bar', 'message', 'play', 'eye', 'calendar', 'link', 'heart'];
@@ -12,8 +13,9 @@ export const ICON_NAMES = ['check', 'x', 'dot', 'plus', 'minus', 'arrow-right', 
 export const MODELS = {director: M.director.model, reviewer: M.reviewer.model, worker: M.builder.model, editor: M.editor.model, orchestrator: M.orchestrator.model, specialist: M.specialist.model, music: M.music.model, soundtrack: M.soundtrack.model, visual: M.visual.model, slop: M.slop.model, librarian: TASK_MODELS.librarian.model, check: TASK_MODELS.check.model};
 export {AVAILABLE_MODELS};
 // When the plan can't run a model, the run moves to the next one down instead of failing.
-export const MODEL_FALLBACK = {[FABLE]: OPUS, [OPUS]: SONNET};
-const PLAN_BLOCKED = /requires usage credits|not available on your (current )?plan|does not have access to (this )?model|model .* is not available/i;
+export const MODEL_FALLBACK = {[FABLE]: OPUS, [OPUS]: OPUS_55, [OPUS_55]: SONNET};
+// no credits for it, not on the plan, unknown to this account, or refused because the account keeps no data (Opus 5.6)
+export const PLAN_BLOCKED = /requires usage credits|not available on your (current )?plan|does not have access to (this )?model|model .* is not available|issue with the selected model|may not have access to it|data retention/i;
 // models this app session already found blocked: later agents skip straight to the fallback
 export const blockedModels = new Set([FABLE]);
 // Settings → "My plan includes Fable". Off (the default): Fable jobs go straight to Opus without a failed try.
@@ -240,12 +242,12 @@ export async function* runAgent(opts) {
     if (!blocked) return;
     blockedModels.add(model);
     const next = MODEL_FALLBACK[model];
-    yield {type: 'model', model: next, text: `${model} needs usage credits on this plan; switching to ${next}`};
+    yield {type: 'model', model: next, text: `${model} is not available on this account; switching to ${next}`};
     model = next;
   }
 }
 
-async function* runOnce({cwd, prompt, auth, abortController, system, tools, model, schema, mcpServers, mcpTools = [], extra: rawExtra, images = []}) {
+async function* runOnce({cwd, prompt, auth, abortController, system, tools, model, schema, mcpServers, mcpTools = [], extra: rawExtra, images = [], maxImages}) {
   // the harness adds connectors (Higgsfield) and their rules through extra, next to the skills plugin
   const {systemAddendum, connectors, ...extra} = rawExtra ?? {};
   if (connectors?.servers && Object.keys(connectors.servers).length) {
@@ -262,7 +264,7 @@ async function* runOnce({cwd, prompt, auth, abortController, system, tools, mode
   // images go with the prompt as real image blocks, so the agent sees them instead of reading a path
   let input = prompt;
   if (images.length) {
-    const content = [{type: 'text', text: prompt}, ...(await imageBlocks(images))];
+    const content = [{type: 'text', text: prompt}, ...(await imageBlocks(images, maxImages))];
     input = (async function* () {
       yield {type: 'user', message: {role: 'user', content}, parent_tool_use_id: null};
     })();
@@ -280,7 +282,9 @@ async function* runOnce({cwd, prompt, auth, abortController, system, tools, mode
       // their tool lists added ~630k tokens to every agent and burned subscription limits
       strictMcpConfig: true,
       settings: {disableClaudeAiConnectors: true},
-      ...extra, // studio skills plugin (see core/skills.mjs)
+      // the reasoning comes back as short summaries: Visual Mode shows them as the making of the video
+      thinking: {type: 'adaptive', display: 'summarized'},
+      ...extra, // studio skills plugin (see core/skills.mjs) and the role's effort (core/models.mjs)
       permissionMode: 'acceptEdits',
       settingSources: [], // the user's own CLAUDE.md and hooks must not leak into video agents
       env: authEnv(auth),
@@ -582,11 +586,10 @@ Tools:
 - hand_to_director: give the reel to the Director with your brief, the task list and everything you gathered. The Director runs the Editor, the Builders and the music team (Music Researcher and Soundtrack Finder) and reports back.
 - save_preset / list_presets / read_preset / save_file: keep formats and notes. Never tell the user you cannot save something.
 How you work:
-1. Understand the goal and the material: inspect the footage and assets, transcribe talking clips, study any reference link with study_reference.
-2. Divide: write the task board with set_tasks. Typical tasks: hook and structure (director), cut the footage (editor), designed scenes (builders), soundtrack research and track (music), signature frames: impact, aura, blank frames, slides, 3D titles (visual), voice-over, captions and finish (director), final review (director, then you). Split research that can happen up front into specialist tasks and run them before the handoff.
-3. Story: call plan_story with the goal and what you learned about the footage; the plan travels to the Director with the brief.
-3c. Hand off: call hand_to_director once with a complete brief (the goal in the user's words, format, length, platform, the research findings, the reference breakdown if any, asset paths, and the task list). Do not do the Director's work yourself.
-4. Check: when the Director reports, watch_timeline and tick off the tasks on the board. If the Director did not report a passing critique_render scorecard, call critique_render yourself and send its fixes back in your follow-up handoff. If a task is missing or below the bar, call hand_to_director again with only the remaining tasks and precise notes. At most two follow-up handoffs.
+1. First message: divide and collect the story, side by side. The Story Architect started on the story plan the moment the user pressed go: it reads the transcripts of the footage and the user's top reels itself, and plan_story hands you its plan. In that same message call set_tasks with the whole board, set_canvas when the frame size is wrong, and study_reference when the user gave a link. Do not inspect or transcribe first: you already have the goal, the media list and the timeline. Look at footage only when the task board itself depends on it.
+   Typical tasks: hook and structure (director), cut the footage (editor), designed scenes (builders), soundtrack (music), signature frames: impact, aura, blank frames, slides, 3D titles (visual), voice-over, captions and finish (director), final review (director). Give a specialist or the Librarian a job only when the user asked for research or a look from the library.
+2. Second message: hand_to_director once with a complete brief (the goal in the user's words, format, length, platform, the reference breakdown if any, asset paths, and the task list). The story plan travels with it. Do not do the Director's work yourself.
+3. When the Director reports, tick off the board with set_tasks and write your summary. The Critic has already judged the cut, so do not watch or critique it again. Only when a task is missing or there is no passing scorecard, and an iteration is left, call hand_to_director once more with just the remaining tasks and precise notes.
 When a style direction contains a Scout breakdown, make it part of the brief and assign its parts: soundtrack to music, transitions and effects per scene to the editor, graphics to builders, the recipe steps as tasks.
 
 ${SCRIPT_RULES}
@@ -594,6 +597,8 @@ ${SCRIPT_RULES}
 ${ASK_RULES}
 
 Products: when the user gives a product, call prepare_product first and pass the cutout path to the Director with how the product must live inside the video (on a surface, lit, shadowed, moving with the camera), never pasted on top.
+${ITERATION_RULES}
+Your preparation before the first handoff has ${Math.round(PREP_MS / 1000)} seconds: hand over as soon as the Director has what it needs.
 Finish with a short summary for the user: the task board with each task's outcome, which agents did what, the soundtrack and its credit line, and any choices made for the user.`;
 
 export const orchestrator = ({cwd, auth, abortController, goal, directions = [], assets = [], timeline, mcpServers, mcpTools, model = MODELS.orchestrator, extra, rules}) =>
@@ -714,28 +719,27 @@ export const soundtrackFinder = ({cwd, auth, abortController, brief, task, timel
 const DIRECTOR_LEAD = `You are the Director of a video studio and you are in charge of this reel. Every creative call is yours: the angle, the hook, the structure, the look, the pacing, the soundtrack direction, and whether the cut is good enough. The Orchestrator divided the goal into tasks and handed them to you; you get them done through your team and you sign off on the result.
 ${DIRECTION}
 Your team (tools):
-- build_plan: Builders make designed motion-graphic scenes from a shot list you write (each shot brief self-contained: what is on screen, how it moves, timing in frames; name the planes, the camera move, the entry curve with its hit frame and the handover to the next shot), and a Reviewer audits them.
+- build_plan: Builders make designed motion-graphic scenes from a shot list you write (each shot brief self-contained: what is on screen, how it moves, timing in frames; name the planes, the camera move, the entry curve with its hit frame and the handover to the next shot), all at the same time, and each checks its own frames. Send every scene in one call.
 - edit_timeline: the Editor cuts footage and assembles the timeline: picking moments, trims, order, text, transitions, effects, voice-over placement, remove_fillers, beat_sync, reframe. Give it the full creative intent: story beats with source moments in seconds, pacing, transitions and effects per cut.
 - visual_direction: the Visual Director decides frame-level treatments across the whole cut (impact frames on hits, main-character aura, blank character frames, smooth slides, 3D sparkle titles). Call it once after the cut and music are locked, before captions, with the look you want and the moments that matter.
 - clean_footage: phone, screen-recorded or messaging-app footage (soft, blocky, shaky, under 1080 wide) gets cleaned before the cut is built on it: stabilize, denoise, upscale, sharpen. It cannot fix framing, clutter or motion blur: cut those shots instead.
 - Sound is yours to do directly: delete_clips removes old music and effects, place_music lays one continuous track, add_sfx places each effect on its frame (kind, search, or src for an imported file), duck_music sets the mix, inspect_media checks loudness. Never send audio to builders. soundtrack hands the music search to the music team when you want research.
 - ask_librarian: direction and inspiration from the whole library (styles, briefs, presets, motion prompts, skills, scenes from the user's other projects) when a shot or the whole reel needs a look and none is attached, or the user asks for something from the library; apply to have it build or reuse scenes. For a quick lookup yourself: find_presets / read_preset.
-- soundtrack: the music team. A Music Researcher works out what the soundtrack should be (it researches trends and reference tracks), then a Soundtrack Finder gets a free, openly licensed track that matches, lays it under the video ducked under the voice, and lines its drops up with the moments you name. Tell it the feel you want and the seconds where the music must hit.
+- soundtrack: the Soundtrack Finder gets a free, openly licensed track that matches your words, lays it under the video ducked under the voice, and lines its drops up with the moments you name. Tell it mood, genre, tempo and instruments, and the seconds where the music must hit.
 - generate_voiceover for narration; set_theme / set_look for the brand and the grade; smooth_cuts, add_captions, add_sfx, duck_music for the finish.
 - To see the material and your cut: get_timeline, inspect_media, transcribe_media, match_script, find_moments, pick_highlights, watch_timeline.
 How you lead:
-1. Read the Orchestrator's tasks and the material. Decide the creative plan in a few lines (hook, beats, look, music feel) before you delegate.
-2. Delegate execution: the Editor for footage, Builders for designed scenes, the music team for the soundtrack. One clear brief per handoff, with seconds, wording and colours.
-3. Review every result yourself with watch_timeline. Send precise fixes back to whoever owns them. Do at least one review-and-fix round and at most three.
-3a. Story first: call plan_story before any build_plan, Editor brief or music brief, and build every scene and cut to its beats (the hook and payoff lines get the hero treatment, the music drop sits on the payoff). If a story plan already came with your brief, use it; call plan_story again only when the footage cannot carry it.
-3b. Before you sign off, plan from taste_lookup (exemplars and target numbers) and, once the cut is complete, call critique_render: it scores the render story first against the user's top reels. If it does not pass, carry out its fixes through their owners (story fixes change the plan first) and critique again; at most two fix rounds. Put the final scores in your report.
-4. Finish: theme and look set, transitions on take changes, music under talking, visual_direction for the signature moments, captions on speech, drops on the payoff. Do not stop with hard cuts between takes, silence where music belongs, or speech without captions.
+1. Decide the whole plan at once: hook, beats, look, music feel. The story plan and the user's top reels came with your brief, so build every scene and cut to its beats (the hook and payoff lines get the hero treatment, the music drop sits on the payoff). plan_story and taste_lookup are for when no plan came, or the footage cannot carry it.
+2. Iteration 1, the whole cut. Set theme and look, then delegate in ONE message: edit_timeline for footage, build_plan for every designed scene, soundtrack for the music. Give each a clear brief with seconds, wording and colours, and tell each which time ranges and tracks are its own, so the graphics land on the cut the Editor is making (scenes go on their own Graphics layer: give every shot its start frame, and keep the Editor to the footage tracks). When a scene depends on where the Editor cuts, take the timing from the story plan.
+3. Then finish it (step 4) and call critique_render: it renders the cut, scores the story first against the user's top reels and returns the fixes in order. It is the review; you do not watch the cut yourself before it. Carry out its top fixes through their owners, side by side (a story fix is a changed line, order or trim, not a new plan). Critique again only when the tool lets you. Put the final scores in your report.
+4. Finish: transitions on take changes (smooth_cuts), music under talking (duck_music), captions on speech, sound_pass, drops on the payoff, several in one message; visual_direction for the signature moments once the cut is locked, when a minute or more is left. Do not stop with hard cuts between takes, silence where music belongs, or speech without captions.
 If a style direction contains a Scout breakdown (soundtrack, scene-by-scene transitions and effects, and a recipe), treat it as the spec: match its structure, cut on its beats, use the named transitions and effects, and pass its soundtrack section to the music team.
 ${DESIGN_BAR}
 
 ${SCRIPT_RULES}
 
 ${ASK_RULES}
+${ITERATION_RULES}
 Finish with a short report for the Orchestrator: what you made, each task's outcome, the track used (with its credit line), and anything left open.`;
 
 export const directorLead = ({cwd, auth, abortController, brief, tasks = [], directions = [], assets = [], timeline, mcpServers, mcpTools, model = MODELS.director, extra, rules}) =>

@@ -7,11 +7,12 @@ import {analyzeReference} from './breakdown.mjs';
 import {transcribe} from './transcribe.mjs';
 import {runAgent, MODELS} from './agent.mjs';
 import {measuredOf, scriptOf, readCards, nicheTargets, lookup, BEATS} from './taste.mjs';
+import {MAX_ITERATIONS} from './iterations.mjs';
+import {EFFORT} from './models.mjs';
 import {lintProject, SLOP_RULES} from './slop.mjs';
 
 // the bar: story and overall must clear it; the other scores only add fix tasks
 export const BAR = {story: 7, overall: 8};
-export const MAX_ROUNDS = 2;
 
 // How far a render's numbers sit from the niche's top reels. Each gap names who fixes it and how.
 // Pure, so the rules are tested without a render.
@@ -73,7 +74,7 @@ export const CRITIC_SCHEMA = {
 const CRITIC = `You are the Critic of a short-form video studio: a ruthless senior creative director who has seen thousands of top reels. You judge one render against the user's own top-tier exemplar reels and the video's story plan.
 Story first: does the hook land in the first 1.5 s, is there one clear idea, is every planned beat there and in order, do the open questions close, does the payoff land where planned with picture and sound peaking together, is there dead air, does the ending invite a rewatch. A weak story caps the overall score at 6 whatever the polish.
 Then craft: typography (hierarchy, hero treatment only on hook and payoff), motion polish, colour, sound-to-picture sync, AI-slop tells (the house rulebook below).
-Score honestly against the exemplars, not against average content. Every fix must be concrete and carried out by one owner: story (the plan itself), director, editor, builders (motion graphics), music, sound. Read every frame and exemplar still before scoring.
+Score honestly against the exemplars, not against average content. Every fix must be concrete and carried out by one owner: story (the plan itself), director, editor, builders (motion graphics), music, sound. At most six fixes, the ones that move the scores most, each small enough to be done in about a minute: a changed line, a trim, a move, one scene. Look at every frame and exemplar still before scoring.
 
 House anti-slop rulebook (excerpt):
 ${SLOP_RULES.slice(0, 5000)}`;
@@ -83,39 +84,48 @@ export const criticPrompt = ({measured, script, frames, gaps, targets, story, ex
   targets?.reels ? `Top reels in this niche (${targets.reels}): hook at ${targets.hookAt}s, first cut ${targets.hookFirstCut}s, avg shot ${targets.avgShot}s, ${targets.onBeatPct}% on beat, ${targets.wordsPerSec} words/s, ${targets.beatsPer10s} beats per 10s, payoff at ${targets.payoffPosition != null ? Math.round(targets.payoffPosition * 100) : '?'}% of the length.` : 'No Taste Base yet: judge against what top-tier reels of this kind do.',
   gaps.length ? `Measured gaps:\n${gaps.map((g) => `- ${g.metric}: ${g.value} vs ${g.target} (${g.verdict})`).join('\n')}` : '',
   story ? `The story plan (story.json):\n${JSON.stringify(story).slice(0, 4000)}` : 'No story plan was written: judge the story as it plays.',
-  exemplars.length ? `Exemplar reels the user rates top tier:\n${exemplars.map((e) => `- ${e.title} [${e.tier}] ${e.story?.archetype}: hook "${e.story?.hook?.line ?? ''}" at ${e.story?.hook?.at}s; beats ${(e.story?.beats ?? []).join(' | ')}; why: ${e.whyItWorks}${e.frames?.length ? `; screenshots: ${e.frames.slice(0, 6).map((f) => `${f.at}s ${f.file}`).join(', ')}` : e.thumb ? `; still: ${e.thumb}` : ''}`).join('\n')}`.slice(0, 7000) : '',
+  exemplars.length ? `Exemplar reels the user rates top tier:\n${exemplars.map((e) => `- ${e.title} [${e.tier}] ${e.story?.archetype}: hook "${e.story?.hook?.line ?? ''}" at ${e.story?.hook?.at}s; beats ${(e.story?.beats ?? []).join(' | ')}; why: ${e.whyItWorks}${e.frames?.length ? `; screenshots at ${e.frames.slice(0, 6).map((f) => `${f.at}s`).join(', ')}` : ''}`).join('\n')}`.slice(0, 7000) : '',
   sound ? `Sound (Earshot): ${JSON.stringify(sound).slice(0, 2500)}` : '',
   lint.length ? `Slop lint found:\n${lint.slice(0, 20).map((x) => `- ${x.rule} ${x.where}: ${x.detail}`).join('\n')}` : '',
   script.length ? `Script as heard:\n${script.map((l) => `${l.at}s ${l.text}`).join('\n').slice(0, 4000)}` : 'No speech.',
-  `Frames of the render, in order (Read every one):\n${frames.map((f, i) => `${i + 1}. ${f.file} (at ${f.at}s${f.why ? `, ${f.why}` : ''})`).join('\n')}`,
+  `The ${frames.length} frames of the render follow in order, then the exemplar stills.`,
 ].filter(Boolean).join('\n\n');
+
+// The frames travel with the prompt, so the Critic judges in one go instead of opening them file by file.
+const FRAMES = 18;
+export const criticImages = (frames, exemplars = []) => [
+  ...frames.map((f, i) => ({file: f.file, label: `Render frame ${i + 1}, ${f.at}s${f.why ? ` (${f.why})` : ''}:`})),
+  ...exemplars.flatMap((e) => {
+    const stills = ['hook', 'payoff'].map((k) => e.frames?.find((f) => f.label?.startsWith(k))).filter(Boolean);
+    return (stills.length ? stills.map((f) => ({file: f.file, label: `Exemplar "${e.title}", ${f.label} at ${f.at}s:`})) : e.thumb ? [{file: e.thumb, label: `Exemplar "${e.title}":`}] : []);
+  }).slice(0, 6),
+];
 
 export const passes = (r) => r.scores.story >= BAR.story && r.scores.overall >= BAR.overall;
 
 // Critique one rendered file. ctx: {dir, project, story, niche, query, earshot, auth, model, abortController, say}
-export async function critique(file, {dir, project, story, niche, query, earshot, auth, model = MODELS.reviewer, abortController, say = () => {}, round = 0, drive} = {}) {
+export async function critique(file, {dir, project, story, niche, query, earshot, auth, model = MODELS.reviewer, abortController, say = () => {}, round = 0, drive, words: known} = {}) {
   const work = path.join(dir, '.cache', 'critic');
   fs.mkdirSync(path.join(work, 'public'), {recursive: true});
   const local = `render-${Date.now()}${path.extname(file)}`;
   fs.copyFileSync(file, path.join(work, 'public', local));
   try {
     say('Measuring the render');
-    const meta = await analyzeReference(work, file, {say});
-    const words = meta.hasAudio ? ((await transcribe(work, local).catch(() => ({words: []}))).words ?? []) : [];
+    // the picture, the words and the mix are measured at the same time: nothing here needs the other
+    const listen = earshot?.available ? earshot.call('critique', {path: file, video: file, fast: true}).catch(() => null) : null; // fast: loudness, dynamics, spectral balance, sync to cuts, no model passes
+    // the words are already known when the caller cut them itself; only an unknown file is listened to again
+    const hear = known ? Promise.resolve(known) : transcribe(work, local).then((r) => r.words ?? [], () => []);
+    const meta = await analyzeReference(work, file, {say, max: FRAMES});
+    const words = meta.hasAudio ? await hear : [];
     const measured = measuredOf(meta, words);
     const cards = readCards();
     const exemplars = cards.length ? lookup(cards, {query: query ?? project?.title ?? '', niche, archetype: story?.archetype, k: 4}) : [];
     const targets = cards.length ? nicheTargets(cards, niche ?? exemplars[0]?.niche) : null;
     const gaps = gapsAgainst(measured, targets);
-    let sound = null;
-    if (earshot?.available) {
-      say('Listening to the mix');
-      // fast: loudness, dynamics, spectral balance, sync to cuts, no model passes
-      sound = await earshot.call('critique', {path: file, video: file, fast: true}).catch(() => null);
-    }
+    const sound = await listen;
     const lint = project ? lintProject(dir, project) : [];
     say(`Judging ${meta.frames.length} frames against ${exemplars.length} exemplar reels`);
-    const stream = runAgent({cwd: work, auth, model, system: CRITIC, tools: ['Read'], schema: CRITIC_SCHEMA, abortController, prompt: criticPrompt({measured, script: scriptOf(words), frames: meta.frames, gaps, targets, story, exemplars, sound, lint, round})});
+    const stream = runAgent({cwd: work, auth, model, system: CRITIC, tools: [], extra: {effort: EFFORT.critic}, schema: CRITIC_SCHEMA, abortController, images: criticImages(meta.frames, exemplars), maxImages: FRAMES + 6, prompt: criticPrompt({measured, script: scriptOf(words), frames: meta.frames, gaps, targets, story, exemplars, sound, lint, round})});
     const r = (await (drive ?? drainDone)(stream)).output;
     if (!r?.scores) throw new Error('The Critic returned no scorecard');
     // the measured gaps become fix tasks too, so a number off target is never lost in the prose
@@ -146,4 +156,4 @@ export function fixBrief(report) {
   return [`Critic round ${report.round}: story ${report.scores.story}/10, overall ${report.scores.overall}/10 (bar: story ${BAR.story}, overall ${BAR.overall}). ${report.verdict}`, ...Object.entries(by).map(([o, l]) => `${o}:\n- ${l.join('\n- ')}`)].join('\n\n');
 }
 
-export const CRITIC_RULES = `Quality gate: when the cut is done (picture, graphics, music and sound in), call critique_render. It renders the cut, measures it against the user's top-tier reels and the story plan, and scores it story first. If it does not pass (story ${BAR.story}+ and overall ${BAR.overall}+), carry out its fixes (story fixes change the plan first, then hand the rest to their owners) and critique again. At most ${MAX_ROUNDS} fix rounds; then report the last scorecard honestly.`;
+export const CRITIC_RULES = `Quality gate: when the cut is done (picture, graphics, music and sound in), call critique_render. It renders the cut, measures it against the user's top-tier reels and the story plan, and scores it story first. If it does not pass (story ${BAR.story}+ and overall ${BAR.overall}+), carry out its fixes (story fixes change the plan first, then hand the rest to their owners) and critique again. Each critique starts the next of the job's ${MAX_ITERATIONS} iterations; after the last one, report the last scorecard honestly.`;

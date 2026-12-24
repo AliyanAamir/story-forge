@@ -22,20 +22,38 @@ const env = () => ({PATH: [...BIN_DIRS, '/bin', '/usr/sbin', '/sbin'].join(':'),
 const exists = (f) => fs.existsSync(f);
 const find = (name) => BIN_DIRS.map((d) => path.join(d, name)).find(exists);
 
-const RUNNER = `import sys, json
+// The fast video models run on the Mac's GPU (CoreML, compiled once and cached) with a few frames in flight at once:
+// about 4x the speed of one frame at a time on the CPU, with the same result. BiRefNet stays on the CPU, one at a time.
+const RUNNER = `import sys, json, os
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
 from rembg import remove, new_session
 job = json.load(open(sys.argv[1]))
-s = new_session(job['model'])
-for src, dst in job['pairs']:
+fast = not job['model'].startswith('birefnet')
+s = None
+if fast:
+    try:
+        cache = os.path.join(os.environ.get('U2NET_HOME', '.'), 'coreml-cache')
+        os.makedirs(cache, exist_ok=True)
+        s = new_session(job['model'], providers=[('CoreMLExecutionProvider', {'ModelCacheDirectory': cache}), 'CPUExecutionProvider'])
+        remove(Image.new('RGB', (64, 64)), session=s)
+    except Exception:
+        s = None
+if s is None:
+    s = new_session(job['model'])
+def one(pair):
+    src, dst = pair
     im = Image.open(src).convert('RGB')
     out = remove(im, session=s, post_process_mask=True)
-    out.save(dst)
+    out.save(dst, compress_level=1)
     a = np.asarray(out)[:, :, 3]
     ys, xs = np.nonzero(a > 16)
     box = [int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)] if len(xs) else None
-    print(json.dumps({'dst': dst, 'width': out.size[0], 'height': out.size[1], 'coverage': round(float((a > 16).mean()), 4), 'box': box}), flush=True)
+    return json.dumps({'dst': dst, 'width': out.size[0], 'height': out.size[1], 'coverage': round(float((a > 16).mean()), 4), 'box': box})
+with ThreadPoolExecutor(4 if fast else 1) as ex:
+    for line in ex.map(one, job['pairs']):
+        print(line, flush=True)
 `;
 
 async function pickPython() {
@@ -104,6 +122,9 @@ export function cutoutSubjects(pairs, {subject = 'person', model: forced, say = 
   const job = queue.then(async () => {
     const model = forced ?? REMBG_MODELS[subject] ?? REMBG_MODELS.person;
     await ensureRembg(say);
+    // the runner belongs to the app: an older copy from an earlier install is replaced
+    const runner = path.join(toolDir(), 'runner.py');
+    if (!exists(runner) || fs.readFileSync(runner, 'utf8') !== RUNNER) fs.writeFileSync(runner, RUNNER);
     await ensureModel(model, say);
     const outDir = path.dirname(pairs[0][1]);
     if (pairs.some(([, o]) => path.dirname(o) !== outDir)) throw new Error('All cutouts must go to one folder');

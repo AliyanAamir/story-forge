@@ -77,8 +77,18 @@ export async function openProject(name) {
 export const readProject = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'project.json'), 'utf8'));
 export const writeProject = (dir, p) => fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify(p, null, 2) + '\n');
 
-// Version history: every agent run and every manual save point is a commit.
-export async function commit(dir, message) {
+// Version history: every agent run and every manual save point is a commit. Agents work side by side and may finish at
+// the same moment, and git refuses a second commit while one is being made, so each project makes them one by one.
+const committing = new Map();
+export function commit(dir, message) {
+  const mine = (committing.get(dir) ?? Promise.resolve()).then(() => commitNow(dir, message));
+  const settled = mine.catch(() => {});
+  committing.set(dir, settled);
+  settled.then(() => committing.get(dir) === settled && committing.delete(dir));
+  return mine;
+}
+
+async function commitNow(dir, message) {
   await git(dir, 'add', '-A');
   const staged = await git(dir, 'status', '--porcelain');
   if (!staged) return null;

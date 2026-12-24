@@ -57,8 +57,30 @@ async function job(cfg) {
 }
 const quietLogger = {debug() {}, info() {}, warn(...a) { if (process.env.STORYFORGE_DEBUG) console.warn('[hf]', ...a); }, error(...a) { console.error('[hf]', ...a); }, child() { return quietLogger; }};
 
+// Renders running at the same moment, whoever asked for them. Five Builders looking at their frames while the Editor
+// watches the cut used to start fifteen browsers at once: the Mac ran out of memory and every one of them crawled.
+export const RENDERS_AT_ONCE = Number(process.env.SF_RENDERS) || 3;
+let rendering = 0;
+const waiting = [];
+export async function inTurn(fn, signal) {
+  if (signal?.aborted) throw new Error('Export stopped');
+  if (rendering < RENDERS_AT_ONCE) rendering++;
+  else await new Promise((res, rej) => {
+    const drop = () => (waiting.splice(waiting.indexOf(go), 1), rej(new Error('Export stopped')));
+    const go = () => (signal?.removeEventListener('abort', drop), res());
+    waiting.push(go);
+    signal?.addEventListener('abort', drop, {once: true});
+  });
+  try {
+    return await fn();
+  } finally {
+    waiting.length ? waiting.shift()() : rendering--; // the place goes straight to the next in line
+  }
+}
+
 // One render job to outPath. onJob(job) sees progress.
-async function execute(dir, cfg, outPath, {signal, onJob} = {}) {
+const execute = (dir, cfg, outPath, opts = {}) => inTurn(() => executeNow(dir, cfg, outPath, opts), opts.signal);
+async function executeNow(dir, cfg, outPath, {signal, onJob} = {}) {
   const {executeRenderJob, RenderCancelledError} = await hf();
   const j = await job(cfg);
   try {
@@ -70,11 +92,15 @@ async function execute(dir, cfg, outPath, {signal, onJob} = {}) {
   return j;
 }
 
+// seconds of timeline per export piece
+export const EXPORT_PIECE = 10;
 const STAGE = {capture: 'rendering', encode: 'encoding', assemble: 'muxing'};
 
+// preview: the cut for the Critic, not for the user: half the frames and a light encode. Same picture size, same sound,
+// same timing, a third less time. (Pieces side by side were measured too and are slower: one piece uses every core.)
 // motionBlur: HyperFrames' sub-frame motion blur (several moments inside each frame's shutter, averaged): slower,
 // smoother on fast moves.
-export async function renderProject(dir, project, {onProgress = () => {}, signal, format = 'mp4', scale = 1, quality = 'standard', motionBlur = false} = {}) {
+export async function renderProject(dir, project, {onProgress = () => {}, signal, format = 'mp4', scale = 1, quality = 'standard', motionBlur = false, preview = false} = {}) {
   const f = FORMATS[format];
   if (!f) throw new Error(`Unknown format ${format}`);
   if (!SCALES.includes(scale)) throw new Error('Unsupported resolution');
@@ -94,8 +120,8 @@ export async function renderProject(dir, project, {onProgress = () => {}, signal
     } else {
       const raw = f.hevc || scale !== 1 ? path.join(work, `r.${f.ext}`) : out;
       const cfg = {
-        fps: format === 'gif' ? 15 : project.fps,
-        quality: quality === 'small' ? 'standard' : 'high',
+        fps: format === 'gif' ? 15 : preview && project.fps >= 24 ? Math.round(project.fps / 2) : project.fps,
+        quality: preview ? 'draft' : quality === 'small' ? 'standard' : 'high',
         format: f.hf,
         entryFile: entry,
         ...(f.crf && {crf: f.crf[quality]}),
@@ -104,7 +130,31 @@ export async function renderProject(dir, project, {onProgress = () => {}, signal
         ...(format === 'gif' && {gifLoop: 0}),
         ...(motionBlur && {motionBlur: {samplesPerFrame: quality === 'high' ? 12 : 8, shutterAngle: 180}}),
       };
-      await execute(dir, cfg, raw, {signal, onJob: (j) => onProgress({progress: ((j.progress ?? 0) / 100) * (raw === out ? 1 : 0.9), rendered: Math.round(((j.progress ?? 0) / 100) * total), total, stage: STAGE[j.stageProgress?.stage] ?? 'rendering'})});
+      const share = raw === out ? 1 : 0.9;
+      const seconds = total / project.fps;
+      if (f.hf === 'mp4' && seconds > EXPORT_PIECE * 1.5) {
+        // A long timeline rendered as one job slows down frame after frame (a 50 s reel took 23 minutes); the same
+        // reel in short pieces takes about 3. The pieces are frame-exact ranges, joined without re-encoding the picture.
+        const n = Math.ceil(seconds / EXPORT_PIECE);
+        const list = [];
+        for (let i = 0; i < n; i++) {
+          if (signal?.aborted) throw new Error('Export stopped');
+          const piece = path.join(work, `p${String(i).padStart(3, '0')}.mp4`);
+          const from = i * EXPORT_PIECE, to = Math.min(seconds, from + EXPORT_PIECE);
+          await execute(dir, {...cfg, range: {startSeconds: from, endSeconds: to}}, piece, {signal, onJob: (j) => {
+            const done = (i + (j.progress ?? 0) / 100) / n;
+            onProgress({progress: done * share * 0.97, rendered: Math.round(done * total), total, stage: 'rendering'});
+          }});
+          list.push(`file '${piece.replace(/'/g, "'\\''")}'`);
+        }
+        onProgress({progress: share * 0.98, rendered: total, total, stage: 'muxing'});
+        const listFile = path.join(work, 'pieces.txt');
+        fs.writeFileSync(listFile, list.join('\n') + '\n');
+        // the sound is re-encoded once across the joins so no piece boundary clicks
+        await ffmpeg(['-f', 'concat', '-safe', '0', '-i', listFile, '-map', '0:v', '-map', '0:a?', '-c:v', 'copy', '-af', 'aresample=async=1:first_pts=0', '-c:a', 'aac', '-b:a', '192k', ...(raw === out ? ['-movflags', '+faststart'] : []), raw]);
+      } else {
+        await execute(dir, cfg, raw, {signal, onJob: (j) => onProgress({progress: ((j.progress ?? 0) / 100) * share, rendered: Math.round(((j.progress ?? 0) / 100) * total), total, stage: STAGE[j.stageProgress?.stage] ?? 'rendering'})});
+      }
       if (raw !== out) {
         onProgress({progress: 0.92, rendered: total, total, stage: 'encoding'});
         const vf = scale !== 1 ? ['-vf', `scale=${Math.round((project.width * scale) / 2) * 2}:${Math.round((project.height * scale) / 2) * 2}:flags=lanczos`] : [];
@@ -131,7 +181,9 @@ export async function renderProject(dir, project, {onProgress = () => {}, signal
 // A single frame that never arrives (a scene that never settles, media that never loads) used to hold its caller,
 // and the agent waiting on it, for ever: every frame has a time limit and can be stopped.
 export const FRAME_TIMEOUT = 150000;
-async function frameToPng(dir, project, entry, frame, file, {signal, timeout = FRAME_TIMEOUT} = {}) {
+// The limit starts when the frame's turn comes, not while it waits in line.
+const frameToPng = (dir, project, entry, frame, file, opts = {}) => inTurn(() => frameNow(dir, project, entry, frame, file, opts), opts.signal);
+async function frameNow(dir, project, entry, frame, file, {signal, timeout = FRAME_TIMEOUT} = {}) {
   if (signal?.aborted) throw new Error('Stopped');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-still-'));
   const stop = new AbortController();
@@ -140,7 +192,7 @@ async function frameToPng(dir, project, entry, frame, file, {signal, timeout = F
   let late = false, timer;
   try {
     const t = frame / project.fps;
-    const run = execute(dir, {fps: project.fps, quality: 'high', format: 'png-sequence', entryFile: entry, range: {startSeconds: t, endSeconds: t + 1 / project.fps}}, work, {signal: stop.signal});
+    const run = executeNow(dir, {fps: project.fps, quality: 'high', format: 'png-sequence', entryFile: entry, range: {startSeconds: t, endSeconds: t + 1 / project.fps}}, work, {signal: stop.signal});
     run.catch(() => {});
     // the race ends the wait even when the renderer does not honour the cancel
     await Promise.race([run, new Promise((_, rej) => {
@@ -181,6 +233,7 @@ export async function renderClipFrames(dir, project, clips, opts = {}) {
   }
 }
 
+export const STILLS_AT_ONCE = Number(process.env.SF_STILLS) || 3;
 // Stills at given timeline frames for agents that check their own cut: small JPEGs.
 export async function renderStills(dir, project, frames, {width = 360, sub = 'watch', signal} = {}) {
   const {entry} = prepare(dir, project);
@@ -188,15 +241,19 @@ export async function renderStills(dir, project, frames, {width = 360, sub = 'wa
   const outDir = path.join(dir, '.cache', sub.replace(/[^\w-]/g, '_'));
   fs.rmSync(outDir, {recursive: true, force: true});
   fs.mkdirSync(outDir, {recursive: true});
-  const out = [];
-  for (const frame of frames) {
-    const file = path.join(outDir, `f${String(frame).padStart(6, '0')}.jpeg`);
-    const tmp = path.join(outDir, `.f${frame}.png`);
-    await frameToPng(dir, project, entry, clampFrame(project, frame), tmp, {signal});
-    await toImage(tmp, file, Math.min(project.width, width), true);
-    fs.rmSync(tmp, {force: true});
-    out.push({frame, file});
-  }
+  // a few frames render at once (each is its own short job in the shared browser pool); the list keeps its order
+  const out = frames.map((frame) => ({frame, file: path.join(outDir, `f${String(frame).padStart(6, '0')}.jpeg`)}));
+  let next = 0;
+  const worker = async () => {
+    while (next < out.length) {
+      const {frame, file} = out[next++];
+      const tmp = path.join(outDir, `.f${frame}.png`);
+      await frameToPng(dir, project, entry, clampFrame(project, frame), tmp, {signal});
+      await toImage(tmp, file, Math.min(project.width, width), true);
+      fs.rmSync(tmp, {force: true});
+    }
+  };
+  await Promise.all(Array.from({length: Math.min(STILLS_AT_ONCE, out.length)}, worker));
   return out;
 }
 

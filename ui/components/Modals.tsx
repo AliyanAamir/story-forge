@@ -389,7 +389,7 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
   const needsSecret = mode !== 'local' && !secret && !(hasSecret && mode === savedMode);
   const save = async () => {
     await run(call('auth:set', {mode, secret: secret || undefined}));
-    if (settings) await run(saveSettings({concurrency: settings.concurrency, models: settings.models, slopAuto: settings.slopAuto !== false, fablePlan: settings.fablePlan === true}));
+    if (settings) await run(saveSettings({concurrency: settings.concurrency, models: settings.models, slopAuto: settings.slopAuto !== false, fablePlan: settings.fablePlan === true, stepByStep: settings.stepByStep === true}));
     setHasSecret(mode !== 'local' && (secret ? true : hasSecret && mode === savedMode));
     setSavedMode(mode);
     setSecret('');
@@ -506,7 +506,7 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
                   <button className="ghost small" disabled={!settings.recommended || (Object.keys(ROLE_NAME) as Role[]).every((r) => settings.models[r] === settings.recommended?.[r]?.model)} onClick={() => setSettings({...settings, models: Object.fromEntries((Object.keys(ROLE_NAME) as Role[]).map((r) => [r, settings.recommended?.[r]?.model ?? settings.models[r]])) as Record<Role, string>})}>Use recommended models</button>
                 </div>
                 <div className="role-row parallel">
-                  <div className="role-info"><b>My plan includes Fable</b><span className="muted small">Fable 5.2 is the most capable model but needs usage credits on Pro and Max. Off: jobs set to Fable run on Opus 5.5.</span></div>
+                  <div className="role-info"><b>My plan includes Fable</b><span className="muted small">Fable 5.2 is the most capable model but needs usage credits on Pro and Max. Off: jobs set to Fable run on Opus 5.6.</span></div>
                   <input type="checkbox" checked={settings.fablePlan === true} onChange={(e) => setSettings({...settings, fablePlan: e.target.checked})} />
                 </div>
                 <div className="role-row parallel">
@@ -521,7 +521,11 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
                   <div className="role-info"><b>Slop Killer after every job</b><span className="muted small">Free code checks after each agent run; the agent looks and fixes when they find slop, and after every full video.</span></div>
                   <input type="checkbox" checked={settings.slopAuto !== false} onChange={(e) => setSettings({...settings, slopAuto: e.target.checked})} />
                 </div>
-                <p className="muted small hint">Any model can do any job. The dotted model is the one recommended for that job: Opus where taste and code quality decide the result, Sonnet for everyday tool work and checks, Haiku for short jobs such as picking presets, connection checks and text help. Sonnet and Haiku are faster and use less of your plan.</p>
+                <div className="role-row parallel">
+                  <div className="role-info"><b>Stop after each step</b><span className="muted small">On: a full video waits after the cut, the graphics and the effects until you have watched them. Off: it runs through in five to ten minutes.</span></div>
+                  <input type="checkbox" checked={settings.stepByStep === true} onChange={(e) => setSettings({...settings, stepByStep: e.target.checked})} />
+                </div>
+                <p className="muted small hint">Any model can do any job. The dotted model is the one recommended for that job: Opus 5.6 where taste and code quality decide the result, Sonnet for everyday tool work and checks, Haiku for short jobs such as picking presets, connection checks and text help. Sonnet and Haiku are faster and use less of your plan. Opus 5.6 needs an account with 30-day data retention; without it, its jobs run on Opus 5.5.</p>
               </>
             )}
 

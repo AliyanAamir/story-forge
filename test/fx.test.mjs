@@ -59,7 +59,7 @@ test('character lock is validated against the media bin', () => {
 
 test('the Visual Director exists, runs on Opus and gets routed skills', () => {
   assert.ok(PERSONAS.visual.includes('impact_frames'));
-  assert.equal(MODELS.visual, 'claude-opus-5-5');
+  assert.equal(MODELS.visual, 'claude-opus-5-6');
   assert.ok(skillsFor('visual').includes('motion-design'));
 });
 

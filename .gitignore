@@ -6,3 +6,4 @@ release.noindex
 
 # headless Chrome for HyperFrames renders (scripts/fetch-chrome.mjs)
 vendor/
+scripts/.tmp

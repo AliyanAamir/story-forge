@@ -163,7 +163,15 @@
     (p.clips || []).forEach(function (c) { if (c.grade) add('sfg-' + c.id, c.grade); });
     // the edge of a cut-out pulled in a touch and softened, so no fringe of the old room shows on a matte backdrop
     var k = (p.width || 1080) / 1080;
-    html += '<filter id="sf-choke" x="-5%" y="-5%" width="110%" height="110%"><feMorphology in="SourceAlpha" operator="erode" radius="' + (2.4 * k).toFixed(2) + '" result="e"/><feGaussianBlur in="e" stdDeviation="' + (1.1 * k).toFixed(2) + '" result="s"/><feComposite in="SourceGraphic" in2="s" operator="in"/></filter>';
+    // the band just inside that edge still carries the old room's light (a red wall rims a beard red): it keeps its
+    // own light and dark but takes its colour from the subject a little further in, bled outward
+    var n = function (v) { return (v * k).toFixed(2); };
+    var bleed = function (from, to) { return '<feGaussianBlur in="' + from + '" stdDeviation="' + n(5) + '"/><feComponentTransfer result="' + to + '"><feFuncA type="linear" slope="8"/></feComponentTransfer>'; };
+    html += '<filter id="sf-choke" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB"><feMorphology in="SourceAlpha" operator="erode" radius="' + n(2.4) + '" result="e"/><feGaussianBlur in="e" stdDeviation="' + n(1.1) + '" result="s"/><feComposite in="SourceGraphic" in2="s" operator="in" result="cut"/>' +
+      '<feMorphology in="SourceAlpha" operator="erode" radius="' + n(14) + '" result="e2"/><feGaussianBlur in="e2" stdDeviation="' + n(2) + '" result="s2"/><feComposite in="SourceGraphic" in2="s2" operator="in" result="core"/>' +
+      bleed('core', 'x1') + bleed('x1', 'x2') +
+      '<feBlend in="x2" in2="cut" mode="color" result="tint"/><feComposite in="tint" in2="cut" operator="atop" result="rim"/>' +
+      '<feMerge><feMergeNode in="rim"/><feMergeNode in="core"/></feMerge></filter>';
     var host = document.getElementById('sf-grade-defs');
     if (!host) {
       host = document.createElement('div');
@@ -186,26 +194,30 @@
   }
   // a canvas of glowing lines: a dark surface, a fine grid and a wider one in the line colour, each with its own
   // soft bloom, brightest behind the speaker and gone at the edges; it drifts very slowly so it is alive
-  function gridHtml(b, o, f) {
+  function gridHtml(b, o, f, at) {
+    var gx = at[0].toFixed(1) + '% ', gy = at[1];
     var line = b.line || theme().accent || '#5cf2ff', d = ((f || 0) * 0.35) % 180;
     var lines = function (size, w, a) {
       var col = 'color-mix(in srgb, ' + line + ' ' + a + '%, transparent)';
       return 'background-image:linear-gradient(' + col + ' ' + w + 'px, transparent ' + w + 'px),linear-gradient(90deg, ' + col + ' ' + w + 'px, transparent ' + w + 'px);background-size:' + size + 'px ' + size + 'px;background-position:50% ' + d.toFixed(2) + 'px;';
     };
-    var mask = 'mask-image:radial-gradient(95% 70% at 50% 42%, #000 28%, transparent 88%);-webkit-mask-image:radial-gradient(95% 70% at 50% 42%, #000 28%, transparent 88%);';
-    return '<div style="' + fill + 'opacity:' + o + ';background:radial-gradient(90% 60% at 50% 40%, color-mix(in srgb, ' + line + ' 16%, ' + b.color + '), ' + b.color + ' 72%);overflow:hidden">' +
+    var mg = 'radial-gradient(95% 70% at ' + gx + (gy + 2).toFixed(1) + '%, #000 28%, transparent 88%);';
+    var mask = 'mask-image:' + mg + '-webkit-mask-image:' + mg;
+    return '<div style="' + fill + 'opacity:' + o + ';background:radial-gradient(90% 60% at ' + gx + gy.toFixed(1) + '%, color-mix(in srgb, ' + line + ' 16%, ' + b.color + '), ' + b.color + ' 72%);overflow:hidden">' +
       '<div style="' + fill + lines(180, 5, 70) + mask + 'filter:blur(9px);opacity:.75"></div>' +
       '<div style="' + fill + lines(60, 1, 22) + mask + '"></div>' +
       '<div style="' + fill + lines(180, 2, 85) + mask + '"></div>' +
       '<div style="' + fill + 'background:radial-gradient(130% 95% at 50% 42%, transparent 45%, rgba(0,0,0,.55))"></div></div>';
   }
-  function backdropHtml(b, o, f) {
+  function backdropHtml(b, o, f, at) {
     var st = b.style || 'seamless', c = b.color;
-    if (st === 'grid') return gridHtml(b, o, f);
+    at = at || [50, 40];
+    if (st === 'grid') return gridHtml(b, o, f, at);
+    var gx = at[0].toFixed(1) + '% ', gy = at[1];
     var bg = st === 'flat' ? c
-      : st === 'spot' ? 'radial-gradient(75% 52% at 50% 40%, rgba(255,255,255,.17), transparent 70%), radial-gradient(140% 100% at 50% 44%, transparent 42%, rgba(0,0,0,.42)), ' + c
+      : st === 'spot' ? 'radial-gradient(75% 52% at ' + gx + gy.toFixed(1) + '%, rgba(255,255,255,.17), transparent 70%), radial-gradient(140% 100% at 50% 44%, transparent 42%, rgba(0,0,0,.42)), ' + c
       : st === 'room' ? 'color-mix(in srgb, ' + c + ' 74%, transparent)'
-      : 'radial-gradient(120% 70% at 50% 34%, rgba(255,255,255,.11), transparent 62%), linear-gradient(180deg, transparent 52%, rgba(0,0,0,.13)), ' + c;
+      : 'radial-gradient(120% 70% at ' + gx + (gy - 6).toFixed(1) + '%, rgba(255,255,255,.11), transparent 62%), linear-gradient(180deg, transparent 52%, rgba(0,0,0,.13)), ' + c;
     return '<div style="' + fill + 'opacity:' + o + ';background:' + bg + ';' + (st === 'room' ? 'backdrop-filter:blur(34px) saturate(.55);-webkit-backdrop-filter:blur(34px) saturate(.55);' : '') + '"></div>';
   }
 
@@ -575,13 +587,20 @@
     var wipe = kind === 'wipe' ? 'inset(0 ' + (1 - tIn) * 100 + '% 0 ' + tOut * 100 + '%)' : '';
     var u = local / Math.max(1, c.duration);
     var a = c.motionAmount != null ? c.motionAmount : c.motion === 'punch' ? 0.12 : c.motion === 'handheld' ? 0.04 : 0.08;
-    var move = '';
+    var move = '', mk = 1, mtx = 0;
     if (c.motion === 'push-in') move = 'scale(' + (1 + a * u) + ')';
     else if (c.motion === 'pull-out') move = 'scale(' + (1 + a * (1 - u)) + ')';
     else if (c.motion === 'drift-left') move = 'scale(' + (1 + a) + ') translateX(' + (0.5 - u) * a * 100 + '%)';
     else if (c.motion === 'drift-right') move = 'scale(' + (1 + a) + ') translateX(' + (u - 0.5) * a * 100 + '%)';
     else if (c.motion === 'handheld') move = 'scale(' + (1 + a * 1.5) + ') translate(' + noise('hx' + c.id, local / 14) * a * 60 + '%, ' + noise('hy' + c.id, local / 17) * a * 40 + '%) rotate(' + noise('hr' + c.id, local / 21) * a * 20 + 'deg)';
     else if (c.motion === 'punch') move = 'scale(' + (1 + a) + ')';
+    // the same move as numbers (zoom and sideways shift), to keep the footage inside its own rectangle below
+    if (c.motion === 'push-in') mk = 1 + a * u;
+    else if (c.motion === 'pull-out') mk = 1 + a * (1 - u);
+    else if (c.motion === 'drift-left') { mk = 1 + a; mtx = (0.5 - u) * a; }
+    else if (c.motion === 'drift-right') { mk = 1 + a; mtx = (u - 0.5) * a; }
+    else if (c.motion === 'handheld') mk = 1 + a * 1.5;
+    else if (c.motion === 'punch') mk = 1 + a;
 
     var fx = {};
     var win = function (t) { return (abs - (t.cut - Math.floor(t.frames / 2))) / t.frames; };
@@ -607,10 +626,10 @@
     var graded = c.type === 'video' || c.type === 'image' ? gradeFilter(c) : '';
     // matte backdrop: painted over the footage when the speaker's cut-out is there to stand on it; the cut-out gets
     // a clean edge and a soft shadow onto the surface
-    var drop = '', matte = '';
+    var drop = '', matte = '', dropOn = false;
     if (c.backdrop && !c.alpha) {
       var tw = twins[c.id], bo = backdropAt(c, local);
-      if (bo > 0 && tw && abs >= tw.start && abs < tw.start + tw.duration) drop = backdropHtml(c.backdrop, bo, abs);
+      dropOn = bo > 0 && tw && abs >= tw.start && abs < tw.start + tw.duration;
     } else if (c.matteOf && byId[c.matteOf] && byId[c.matteOf].backdrop) {
       var bs = byId[c.matteOf], so = backdropAt(bs, abs - bs.start);
       if (so > 0) {
@@ -620,6 +639,14 @@
     }
     var blurId = fx.blur && (fx.blur[0] > 0.5 || fx.blur[1] > 0.5) ? 'db-' + c.id + '-' + abs : null;
     var key = keyedAt(c.keys, local);
+    if (dropOn) {
+      // the footage may sit low, small or pushed in, but the surface is the whole frame: the box's own placement is
+      // undone for it, and its glow is centred where the speaker actually is
+      var bx = (c.x || 0) + key.x, by = (c.y || 0) + key.y, bsc = (c.scale == null ? 1 : c.scale) * key.scale * zoom || 1;
+      var ox = c.origin ? c.origin[0] : 0.5, oy = c.origin ? c.origin[1] : 0.5;
+      var at = [Math.max(15, Math.min(85, (ox + (0.5 - ox) * bsc) * 100 + bx / width * 100)), Math.max(15, Math.min(85, (oy + (0.4 - oy) * bsc) * 100 + by / height * 100))];
+      drop = '<div style="' + fill + 'transform-origin:' + ox * 100 + '% ' + oy * 100 + '%;transform:scale(' + 1 / bsc + ')' + (key.rotate ? ' rotate(' + -key.rotate + 'deg)' : '') + ' translate(' + -bx + 'px, ' + -by + 'px)">' + backdropHtml(c.backdrop, bo, abs, at) + '</div>';
+    }
     var filter = [graded, matte, fx.filter, join('filter'), blurId && 'url(#' + blurId + ')', key.blur > 0.05 && 'blur(' + key.blur.toFixed(2) + 'px)'].filter(Boolean).join(' ');
     var lf = abs - b.from; // frame inside this box's sequence
 
@@ -630,6 +657,10 @@
     el.style.transformOrigin = c.origin ? c.origin[0] * 100 + '% ' + c.origin[1] * 100 + '%' : '';
     el.style.transform = (fx.transform || '') + ' translate(calc(' + slide + '% + ' + ((c.x || 0) + key.x) + 'px), ' + ((c.y || 0) + key.y) + 'px)' + (key.rotate ? ' rotate(' + key.rotate + 'deg)' : '') + ' scale(' + (c.scale == null ? 1 : c.scale) * key.scale * zoom + ')';
     inner.style.transform = [move, join('transform')].filter(Boolean).join(' ');
+    // while the surface is up the box lets it reach the frame's edges; the footage is held to its rectangle instead
+    el.style.overflow = dropOn ? 'visible' : '';
+    var mi = (1 - 1 / mk) / 2;
+    inner.style.clipPath = dropOn && mk > 1 ? 'inset(' + mi * 100 + '% ' + (mi + mtx) * 100 + '% ' + mi * 100 + '% ' + (mi - mtx) * 100 + '%)' : '';
     inner.style.filter = filter;
     var defs = blurId ? '<svg style="position:absolute;width:0;height:0"><filter id="' + blurId + '" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="' + fx.blur[0] + ' ' + fx.blur[1] + '" edge-mode="duplicate"/></filter></svg>' : '';
     under.innerHTML = defs + join('defs') + join('underlay');
