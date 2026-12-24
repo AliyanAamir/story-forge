@@ -44,6 +44,30 @@ test('a 1 s mp4 renders with picture and sound', {skip, timeout: 240000}, async 
   assert.ok(Math.abs(Number(info.format.duration) - 1) < 0.15);
 });
 
+test('the cut for the Critic has the same picture and length, with every sound where it belongs', {skip, timeout: 240000}, async () => {
+  const {renderProject} = await import('../core/render.mjs');
+  const {dir, project} = fixture();
+  // the footage is muted and a tone starts at half a second: nothing before it, the tone after it
+  execFileSync(ffmpegPath(), ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=f=880:d=1', path.join(dir, 'public', 'media', 'tone.wav')]);
+  project.clips[0].muted = true;
+  project.tracks.push({id: 'a1', kind: 'audio'});
+  project.clips.push({id: 'tone', type: 'audio', track: 'a1', src: 'media/tone.wav', start: 15, duration: 15});
+  const out = await renderProject(dir, project, {quality: 'small', preview: true});
+  const info = JSON.parse(execFileSync(ffprobePath(), ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', out], {encoding: 'utf8'}));
+  assert.ok(info.streams.some((s) => s.codec_name === 'h264' && s.width === 640 && s.r_frame_rate === '15/1'));
+  assert.equal(info.streams.filter((s) => s.codec_type === 'audio').length, 1);
+  assert.ok(Math.abs(Number(info.format.duration) - 1) < 0.15);
+  const pcm = (from, to) => {
+    const b = execFileSync(ffmpegPath(), ['-loglevel', 'error', '-ss', String(from), '-to', String(to), '-i', out, '-vn', '-ac', '1', '-f', 's16le', 'pipe:1']);
+    let peak = 0;
+    for (let i = 0; i + 1 < b.length; i += 2) peak = Math.max(peak, Math.abs(b.readInt16LE(i)));
+    return peak;
+  };
+  assert.ok(pcm(0, 0.4) < 100, 'silent before the tone');
+  assert.ok(pcm(0.6, 0.9) > 500, 'the tone is there');
+  assert.ok(!fs.existsSync(path.join(dir, 'critic.html')), 'nothing left in the project');
+});
+
 test('the same frame renders to identical pixels every time', {skip, timeout: 240000}, async () => {
   const {exportStill} = await import('../core/render.mjs');
   const {dir, project} = fixture();

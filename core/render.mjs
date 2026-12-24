@@ -37,12 +37,12 @@ const extract = (src, seconds, out) => {
 };
 
 // Writes the composition the producer renders: <dir>/<entry>, next to project.json so its paths resolve.
-export function prepare(dir, project, {entry = 'index.html'} = {}) {
+export function prepare(dir, project, {entry = 'index.html', silent = false} = {}) {
   syncKit(dir, listUserFontFiles(dir), project.theme);
-  const r = composeProject(dir, project, {extract});
+  const r = composeProject(dir, project, {extract, silent});
   const file = path.join(dir, entry);
   if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== r.html) fs.writeFileSync(file, r.html);
-  return {entry, frames: r.frames};
+  return {entry, frames: r.frames, html: r.html};
 }
 
 async function job(cfg) {
@@ -96,8 +96,27 @@ async function executeNow(dir, cfg, outPath, {signal, onJob} = {}) {
 export const EXPORT_PIECE = 10;
 const STAGE = {capture: 'rendering', encode: 'encoding', assemble: 'muxing'};
 
-// preview: the cut for the Critic, not for the user: half the frames and a light encode. Same picture size, same sound,
-// same timing, a third less time. (Pieces side by side were measured too and are slower: one piece uses every core.)
+// seconds per piece of the Critic's cut: at half the frames a piece can be longer (35 s in one go was measured)
+const PREVIEW_PIECE = 24;
+
+// The whole timeline's sound, mixed by the engine in a second or two. 6 dB down, so loud moments are not clipped: the
+// Critic's file gets its loudness set afterwards. null when it cannot be mixed apart (a scene with its own sound).
+async function mixSound(dir, project, html, seconds, work, signal) {
+  const own = project.clips.some((c) => c.type === 'scene' && c.scene && fs.existsSync(path.join(dir, 'scenes', `${c.scene}.html`)) && /<audio\b|data-has-audio/.test(fs.readFileSync(path.join(dir, 'scenes', `${c.scene}.html`), 'utf8')));
+  if (own) return null;
+  const {parseAudioElements, processCompositionAudio} = await import('@hyperframes/engine');
+  const parts = parseAudioElements(html);
+  if (!parts.length) return null;
+  const file = path.join(work, 'mix.wav');
+  const r = await processCompositionAudio(parts, dir, path.join(work, 'sound'), file, seconds, signal, {audioGain: 0.5}, dir).catch(() => null);
+  if (signal?.aborted) throw new Error('Export stopped');
+  return r?.success ? file : null;
+}
+
+// preview: the cut for the Critic, not for the user: half the frames, a light encode, and the sound mixed once beside
+// the picture. An export limits, encodes and measures the sound of every piece, in a browser of its own: on a busy Mac
+// that took longer than the picture. Same picture size, same timing. (Pieces side by side were measured too and are
+// slower: one piece uses every core. So was half the picture size: next to nothing saved.)
 // motionBlur: HyperFrames' sub-frame motion blur (several moments inside each frame's shutter, averaged): slower,
 // smoother on fast moves.
 export async function renderProject(dir, project, {onProgress = () => {}, signal, format = 'mp4', scale = 1, quality = 'standard', motionBlur = false, preview = false} = {}) {
@@ -107,7 +126,7 @@ export async function renderProject(dir, project, {onProgress = () => {}, signal
   if (!QUALITIES.includes(quality)) throw new Error('Unsupported quality');
   if (signal?.aborted) throw new Error('Export stopped');
   onProgress({progress: 0, stage: 'preparing'});
-  const {entry, frames: total} = prepare(dir, project);
+  let {entry, frames: total, html} = prepare(dir, project);
   fs.mkdirSync(path.join(dir, 'out'), {recursive: true});
   const out = path.join(dir, 'out', `${(project.title || 'video').replace(/[^\w-]+/g, '-')}-${Date.now()}.${f.ext}`);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-render-'));
@@ -118,7 +137,9 @@ export async function renderProject(dir, project, {onProgress = () => {}, signal
       await execute(dir, {fps: project.fps, quality: 'draft', format: 'mp4', entryFile: entry}, tmp, {signal, onJob: (j) => onProgress({progress: (j.progress ?? 0) / 100 * 0.95, rendered: Math.round(((j.progress ?? 0) / 100) * total), total, stage: 'rendering'})});
       await ffmpeg(['-i', tmp, '-vn', ...(format === 'mp3' ? ['-c:a', 'libmp3lame', '-q:a', '2'] : ['-c:a', 'pcm_s16le']), out]);
     } else {
-      const raw = f.hevc || scale !== 1 ? path.join(work, `r.${f.ext}`) : out;
+      const mix = preview && format === 'mp4' && scale === 1 ? await mixSound(dir, project, html, total / project.fps, work, signal) : null;
+      if (mix) entry = prepare(dir, project, {entry: 'critic.html', silent: true}).entry;
+      const raw = mix || f.hevc || scale !== 1 ? path.join(work, `r.${f.ext}`) : out;
       const cfg = {
         fps: format === 'gif' ? 15 : preview && project.fps >= 24 ? Math.round(project.fps / 2) : project.fps,
         quality: preview ? 'draft' : quality === 'small' ? 'standard' : 'high',
@@ -132,15 +153,16 @@ export async function renderProject(dir, project, {onProgress = () => {}, signal
       };
       const share = raw === out ? 1 : 0.9;
       const seconds = total / project.fps;
-      if (f.hf === 'mp4' && seconds > EXPORT_PIECE * 1.5) {
+      const size = mix ? PREVIEW_PIECE : EXPORT_PIECE;
+      if (f.hf === 'mp4' && seconds > size * 1.5) {
         // A long timeline rendered as one job slows down frame after frame (a 50 s reel took 23 minutes); the same
         // reel in short pieces takes about 3. The pieces are frame-exact ranges, joined without re-encoding the picture.
-        const n = Math.ceil(seconds / EXPORT_PIECE);
+        const n = Math.ceil(seconds / size);
         const list = [];
         for (let i = 0; i < n; i++) {
           if (signal?.aborted) throw new Error('Export stopped');
           const piece = path.join(work, `p${String(i).padStart(3, '0')}.mp4`);
-          const from = i * EXPORT_PIECE, to = Math.min(seconds, from + EXPORT_PIECE);
+          const from = i * size, to = Math.min(seconds, from + size);
           await execute(dir, {...cfg, range: {startSeconds: from, endSeconds: to}}, piece, {signal, onJob: (j) => {
             const done = (i + (j.progress ?? 0) / 100) / n;
             onProgress({progress: done * share * 0.97, rendered: Math.round(done * total), total, stage: 'rendering'});
@@ -155,7 +177,9 @@ export async function renderProject(dir, project, {onProgress = () => {}, signal
       } else {
         await execute(dir, cfg, raw, {signal, onJob: (j) => onProgress({progress: ((j.progress ?? 0) / 100) * share, rendered: Math.round(((j.progress ?? 0) / 100) * total), total, stage: STAGE[j.stageProgress?.stage] ?? 'rendering'})});
       }
-      if (raw !== out) {
+      if (mix) {
+        await ffmpeg(['-i', raw, '-i', mix, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out]);
+      } else if (raw !== out) {
         onProgress({progress: 0.92, rendered: total, total, stage: 'encoding'});
         const vf = scale !== 1 ? ['-vf', `scale=${Math.round((project.width * scale) / 2) * 2}:${Math.round((project.height * scale) / 2) * 2}:flags=lanczos`] : [];
         const v = f.hevc ? ['-c:v', 'libx265', '-crf', String(f.hevc[quality]), '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p']
@@ -174,6 +198,7 @@ export async function renderProject(dir, project, {onProgress = () => {}, signal
     throw e;
   } finally {
     fs.rmSync(work, {recursive: true, force: true});
+    if (entry === 'critic.html') fs.rmSync(path.join(dir, entry), {force: true});
   }
 }
 

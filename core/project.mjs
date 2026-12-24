@@ -120,7 +120,7 @@ export async function restore(dir, sha) {
 }
 
 // What git keeps out: the generated composition and caches.
-const IGNORE = ['index.html', '.cache/', 'out/', 'kit/', 'node_modules'];
+const IGNORE = ['index.html', 'critic.html', '.cache/', 'out/', 'kit/', 'node_modules'];
 export function ensureGitignore(dir) {
   const file = path.join(dir, '.gitignore');
   const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trim()) : [];

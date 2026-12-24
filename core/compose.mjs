@@ -90,7 +90,7 @@ function media(dir, p, t, c, role, roll, from, frames, opts, mounted, lead = 0) 
     }
     if (still) return `<img id="${mid}" class="clip" src="${attr(still)}" ${timed} ${box}>`;
     if (role !== 'main' && mediaStart < 0) return '';
-    const silent = role !== 'main' || c.alpha || c.muted || t.muted || (c.volume ?? 1) === 0 || p.media?.some((m) => m.src === c.src && m.hasAudio === false);
+    const silent = opts.silent || role !== 'main' || c.alpha || c.muted || t.muted || (c.volume ?? 1) === 0 || p.media?.some((m) => m.src === c.src && m.hasAudio === false);
     const lanes = ramp?.lanes ?? [];
     const sound = silent ? `muted${lanes.length ? ` data-automation="${attr(JSON.stringify({version: 1, lanes}))}"` : ''}` : `data-has-audio="true" ${audioAttrs(c, fps, lanes)}`;
     return `<video id="${mid}" class="clip" src="public/${attr(c.src)}" ${timed} data-media-start="${sec(mediaStart, fps)}"${speed !== 1 ? ` data-playback-rate="${speed}"` : ''} ${sound} playsinline ${box}></video>`;
@@ -154,6 +154,7 @@ export function composeProject(dir, project, opts = {}) {
     if (t.hidden) return;
     const clips = p.clips.filter((c) => c.track === t.id);
     if (t.kind === 'audio') {
+      if (opts.silent) return; // the picture alone: the sound is mixed apart (core/render.mjs)
       for (const c of clips) {
         if (c.type !== 'audio' || t.muted || (c.volume ?? 1) === 0 && !c.volumeKeys?.length) continue;
         const speed = c.speed ?? 1;
