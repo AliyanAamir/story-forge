@@ -67,10 +67,9 @@ export async function openProject(name) {
   syncKit(dir, listUserFontFiles(dir), readProject(dir).theme);
   ensureGitignore(dir);
   for (const m of readProject(dir).media ?? []) if (m.type !== 'image' && (m.type === 'audio' || m.hasAudio)) waveform(dir, m.src.split('/').pop()).catch(() => {});
-  if (!fs.existsSync(path.join(dir, '.git'))) {
-    await git(dir, 'init', '-q');
-    await commit(dir, 'Create project');
-  }
+  if (!fs.existsSync(path.join(dir, '.git'))) await git(dir, 'init', '-q');
+  // no first version yet: a new project, or one whose creation was cut off by a quit
+  if (!(await git(dir, 'rev-parse', '-q', '--verify', 'HEAD').catch(() => ''))) await commit(dir, 'Create project');
   return dir;
 }
 
