@@ -7,14 +7,15 @@
 // - Opus 5.6: the default for work where quality decides the result: planning, taste, and code that must look right.
 //   It needs an account with 30-day data retention; without it, its jobs run on Opus 5.5.
 // - Opus 5.5: the previous Opus, still served: the fallback for 5.6 and a choice in Settings.
-// - Sonnet 5.5: fast and capable for everyday agent and coding work: tool-driven edits, research, checking frames
-//   against rules. About half the price of Opus.
+// - Sonnet 5.6: fast and capable for everyday agent and coding work: tool-driven edits, research, checking frames
+//   against rules. About half the price of Opus. Sonnet 5.5 only steps in where an account does not have 5.6 yet.
 // - Haiku 5.5: the fast, cheap model for high-volume, short jobs with checkable output: ranking, routing,
 //   extraction, quick text help, connection checks. Not for long agent loops.
 export const FABLE = 'claude-fable-5-2';
 export const OPUS = 'claude-opus-5-6';
 export const OPUS_55 = 'claude-opus-5-5';
-export const SONNET = 'claude-sonnet-5-5';
+export const SONNET = 'claude-sonnet-5-6';
+export const SONNET_55 = 'claude-sonnet-5-5';
 export const HAIKU = 'claude-haiku-5-5';
 export const AVAILABLE_MODELS = [FABLE, OPUS, OPUS_55, SONNET, HAIKU];
 
@@ -22,8 +23,9 @@ export const AVAILABLE_MODELS = [FABLE, OPUS, OPUS_55, SONNET, HAIKU];
 export const MAP_VERSION = 3;
 
 // The model choices saved in Settings, as they should be read today. Map 2 only knew "Opus" (5.5): those choices
-// move to the current Opus and every other choice stays. Older maps pinned every role, so they start over.
-export const upgradeModel = (model, map) => (map === 2 && model === OPUS_55 ? OPUS : model);
+// move to the current Opus. Sonnet 5.5 is no longer a choice, so it becomes Sonnet 5.6 wherever it was saved. Every
+// other choice stays. Older maps pinned every role, so they start over.
+export const upgradeModel = (model, map) => (model === SONNET_55 ? SONNET : map === 2 && model === OPUS_55 ? OPUS : model);
 export function savedModels({models = {}, modelMap} = {}) {
   if (modelMap !== MAP_VERSION && modelMap !== 2) return {};
   return Object.fromEntries(Object.entries(models).map(([role, m]) => [role, upgradeModel(m, modelMap)]).filter(([, m]) => AVAILABLE_MODELS.includes(m)));

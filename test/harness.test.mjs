@@ -62,7 +62,7 @@ test('nothing needs Fable by default, and a blocked model falls back step by ste
   blockedModels.add('claude-opus-5-6');
   assert.equal(runnableModel('claude-fable-5-2'), 'claude-opus-5-5');
   blockedModels.add('claude-opus-5-5');
-  assert.equal(runnableModel('claude-fable-5-2'), 'claude-sonnet-5-5');
+  assert.equal(runnableModel('claude-fable-5-2'), 'claude-sonnet-5-6');
   blockedModels.clear();
 });
 

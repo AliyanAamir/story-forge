@@ -2897,8 +2897,11 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       const it = this.iter;
       if (it?.passed) throw new Error('The cut already passed: finish with your report');
       if (it?.last) throw new Error('This is the last iteration: carry out the fixes you have and report the last scorecard');
-      if (it && it.ahead() < CRITIQUE_MS) throw new Error('No time is left for another critique: carry out the fixes you have, then write your report with the last scorecard');
+      // what the last one took counts, not only the usual time: on a busy Mac a critique took 150 s, and the next one was
+      // started with 109 s left and stopped halfway, with the time for the fixes gone
+      if (it && it.ahead() < Math.max(CRITIQUE_MS, it.critiqueMs ?? 0)) throw new Error('No time is left for another critique: carry out the fixes you have, then write your report with the last scorecard');
       it?.next();
+      const began = Date.now();
       const round = it ? it.n - 1 : 0;
       const signal = this.runSignal();
       say('Rendering the cut for the Critic…');
@@ -2914,7 +2917,7 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         await SP.master(file).catch(() => {});
         if (signal.aborted) throw new Error('Stopped');
         const r = await CR.critique(file, {dir: this.dir, project: this.project, story: SP.readStory(this.dir), niche, query: focus ?? this.project.title, earshot: this.earshot, auth: this.auth, model: critic.model, round, words, say: (text) => this.update(critic, {type: 'text', text}), abortController, drive: (st) => this.drive(critic, st)});
-        if (it) it.passed = r.pass;
+        if (it) (it.passed = r.pass), (it.critiqueMs = Date.now() - began);
         this.judgedClean = r.pass && r.scores.slop >= 8;
         this.log({agent: 'Critic', agentId: agent.id, role: 'reviewer', kind: 'note', detail: `Round ${round}: story ${r.scores.story}, overall ${r.scores.overall} → ${r.pass ? 'pass' : 'fix'}`});
         return {pass: r.pass, scores: r.scores, story: r.story, iterationsLeft: it ? it.max - it.n : 0, fixes: CR.fixBrief(r), report: `notes/critic-${r.at}.json`};

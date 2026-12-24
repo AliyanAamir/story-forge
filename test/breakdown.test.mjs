@@ -36,6 +36,17 @@ test('frames are picked around cuts and drops, without near-duplicates', () => {
   for (let i = 1; i < m.length; i++) assert.ok(m[i].at - m[i - 1].at >= 0.15);
 });
 
+test('a busy video is looked at from start to end, its opening, ending and motion graphics included', () => {
+  // the numbers of the first reel made with real models
+  const cuts = [6.92, 9.17, 11.83, 13.25, 16.83, 18.92, 22.3, 25.42, 27.6, 30.6], drops = [4.08, 9.02, 16.82, 32.94];
+  const must = [{at: 2.16, why: 'motion graphic Weekships'}, {at: 24.07, why: 'motion graphic Userpathstops'}, {at: 28.46, why: 'motion graphic Bottleneckmoves'}];
+  const m = pickMoments({duration: 35.24, cuts, drops, must}, 18);
+  assert.equal(m.length, 18);
+  assert.ok(m[0].at < 0.5 && m.at(-1).at > 34.5, 'start and end');
+  for (const x of must) assert.ok(m.some((y) => y.why === x.why), x.why);
+  for (let i = 1; i < m.length; i++) assert.ok(m[i].at - m[i - 1].at < 4.5, `nothing seen between ${m[i - 1].at} and ${m[i].at} s`);
+});
+
 test('the breakdown text carries the soundtrack, scenes and recipe', () => {
   const t = breakdownText({summary: 'S', format: '9:16', palette: ['#000000'], direction: 'D', pacing: 'fast', soundtrack: {track: 'Song', artist: 'Ann', confidence: 'likely', how: 'caption', genre: 'phonk', mood: 'dark', bpm: 128, structure: [{part: 'drop', start: 3, end: 8}], queries: ['dark phonk']}, drops: [{at: 3, before: 'riser', on: 'flash + zoom'}], scenes: [{start: 0, end: 3, shot: 'car', music: 'intro', transitionIn: 'hard cut', effects: ['shake'], text: '', grade: 'teal'}], recipe: [{owner: 'music', tool: 'soundtrack', do: 'dark phonk, drop at 3s'}]}, {cuts: [3], avgShot: 1.5, onBeat: {count: 1, of: 1}, flashes: [3], audio: {bpm: 128}});
   for (const s of ['"Song" by Ann', 'Beat drops', 'flash + zoom', '1. 0-3s', 'music: soundtrack: dark phonk']) assert.ok(t.includes(s), s);

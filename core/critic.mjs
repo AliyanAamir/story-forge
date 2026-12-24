@@ -93,6 +93,9 @@ export const criticPrompt = ({measured, script, frames, gaps, targets, story, ex
 
 // The frames travel with the prompt, so the Critic judges in one go instead of opening them file by file.
 const FRAMES = 18;
+// each motion graphic and title once it has settled: typography and motion cannot be judged from the frames around cuts
+export const graphicMoments = (project) => (project?.clips ?? []).filter((c) => c.type === 'scene' || c.type === 'text').sort((a, b) => a.start - b.start)
+  .map((c) => ({at: (c.start + c.duration * 0.6) / project.fps, why: c.type === 'scene' ? `motion graphic ${c.scene}` : `title "${String(c.text).slice(0, 40)}"`}));
 export const criticImages = (frames, exemplars = []) => [
   ...frames.map((f, i) => ({file: f.file, label: `Render frame ${i + 1}, ${f.at}s${f.why ? ` (${f.why})` : ''}:`})),
   ...exemplars.flatMap((e) => {
@@ -115,7 +118,7 @@ export async function critique(file, {dir, project, story, niche, query, earshot
     const listen = earshot?.available ? earshot.call('critique', {path: file, video: file, fast: true}).catch(() => null) : null; // fast: loudness, dynamics, spectral balance, sync to cuts, no model passes
     // the words are already known when the caller cut them itself; only an unknown file is listened to again
     const hear = known ? Promise.resolve(known) : transcribe(work, local).then((r) => r.words ?? [], () => []);
-    const meta = await analyzeReference(work, file, {say, max: FRAMES});
+    const meta = await analyzeReference(work, file, {say, max: FRAMES, must: graphicMoments(project)});
     const words = meta.hasAudio ? await hear : [];
     const measured = measuredOf(meta, words);
     const cards = readCards();

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {MODEL_MAP, TASK_MODELS, AVAILABLE_MODELS, FABLE, OPUS, OPUS_55, SONNET, HAIKU, EFFORT, MAP_VERSION, savedModels, upgradeModel} from '../core/models.mjs';
+import {MODEL_MAP, TASK_MODELS, AVAILABLE_MODELS, FABLE, OPUS, OPUS_55, SONNET, SONNET_55, HAIKU, EFFORT, MAP_VERSION, savedModels, upgradeModel} from '../core/models.mjs';
 import {MODELS, MODEL_FALLBACK, PLAN_BLOCKED, runnableModel, setFablePlan} from '../core/agent.mjs';
 import {ROLE_MODELS} from '../core/studio.mjs';
 
@@ -14,7 +14,7 @@ test('every role and task has a known model and a reason', () => {
 
 test('short jobs run on Haiku, the Librarian on Sonnet', () => {
   assert.equal(MODELS.check, HAIKU);
-  assert.equal(MODELS.librarian, 'claude-sonnet-5-5');
+  assert.equal(MODELS.librarian, 'claude-sonnet-5-6');
 });
 
 test('Fable runs on Opus unless the plan includes it', () => {
@@ -43,6 +43,14 @@ test('choices saved for Opus 5.5 move to 5.6, every other choice stays, older ma
   assert.deepEqual(savedModels({modelMap: 1, models: {editor: OPUS_55}}), {});
   assert.deepEqual(savedModels(), {});
   assert.equal(upgradeModel(OPUS_55, 2), OPUS);
+});
+
+test('Sonnet is 5.6 everywhere: saved 5.5 choices move to it, and 5.5 only steps in for an account without it', () => {
+  for (const {model} of [...Object.values(MODEL_MAP), ...Object.values(TASK_MODELS)]) assert.notEqual(model, SONNET_55);
+  assert.ok(!AVAILABLE_MODELS.includes(SONNET_55));
+  for (const modelMap of [2, MAP_VERSION]) assert.deepEqual(savedModels({modelMap, models: {scout: SONNET_55}}), {scout: SONNET});
+  assert.equal(upgradeModel(SONNET_55), SONNET, 'saved @agents too');
+  assert.equal(MODEL_FALLBACK[SONNET], SONNET_55);
 });
 
 test('every role has an effort, none above medium', () => {

@@ -525,7 +525,7 @@ export function SettingsModal({onClose, run}: {onClose: () => void; run: <T>(p: 
                   <div className="role-info"><b>Stop after each step</b><span className="muted small">On: a full video waits after the cut, the graphics and the effects until you have watched them. Off: it runs through in five to ten minutes.</span></div>
                   <input type="checkbox" checked={settings.stepByStep === true} onChange={(e) => setSettings({...settings, stepByStep: e.target.checked})} />
                 </div>
-                <p className="muted small hint">Any model can do any job. The dotted model is the one recommended for that job: Opus 5.6 where taste and code quality decide the result, Sonnet for everyday tool work and checks, Haiku for short jobs such as picking presets, connection checks and text help. Sonnet and Haiku are faster and use less of your plan. Opus 5.6 needs an account with 30-day data retention; without it, its jobs run on Opus 5.5.</p>
+                <p className="muted small hint">Any model can do any job. The dotted model is the one recommended for that job: Opus 5.6 where taste and code quality decide the result, Sonnet 5.6 for everyday tool work and checks, Haiku for short jobs such as picking presets, connection checks and text help. Sonnet and Haiku are faster and use less of your plan. Opus 5.6 needs an account with 30-day data retention; without it, its jobs run on Opus 5.5.</p>
               </>
             )}
 

@@ -4,7 +4,7 @@ import {FONTS, FONT_GUIDE} from './fonts.mjs';
 import {SLOP_RULES} from './slop.mjs';
 import {ITERATION_RULES, PREP_MS} from './iterations.mjs';
 import {imageBlocks, assetImages, MAX_IMAGES} from './images.mjs';
-import {MODEL_MAP as M, TASK_MODELS, AVAILABLE_MODELS, FABLE, OPUS, OPUS_55, SONNET} from './models.mjs';
+import {MODEL_MAP as M, TASK_MODELS, AVAILABLE_MODELS, FABLE, OPUS, OPUS_55, SONNET, SONNET_55} from './models.mjs';
 
 // icon names the kit draws (template/kit/icons.js); kept in step by a test
 export const ICON_NAMES = ['check', 'x', 'dot', 'plus', 'minus', 'arrow-right', 'arrow-up-right', 'arrow-down', 'trending-up', 'trending-down', 'alert', 'bug', 'clock', 'hourglass', 'code', 'file-code', 'terminal', 'database', 'server', 'cloud', 'cpu', 'layers', 'package', 'puzzle', 'refresh', 'rocket', 'wrench', 'hammer', 'trash', 'dollar', 'wallet', 'search', 'scan', 'clipboard-check', 'shield', 'lock', 'zap', 'flame', 'gauge', 'target', 'lightbulb', 'sparkles', 'star', 'users', 'user', 'settings', 'git-branch', 'chart-bar', 'message', 'play', 'eye', 'calendar', 'link', 'heart'];
@@ -13,7 +13,7 @@ export const ICON_NAMES = ['check', 'x', 'dot', 'plus', 'minus', 'arrow-right', 
 export const MODELS = {director: M.director.model, reviewer: M.reviewer.model, worker: M.builder.model, editor: M.editor.model, orchestrator: M.orchestrator.model, specialist: M.specialist.model, music: M.music.model, soundtrack: M.soundtrack.model, visual: M.visual.model, slop: M.slop.model, librarian: TASK_MODELS.librarian.model, check: TASK_MODELS.check.model};
 export {AVAILABLE_MODELS};
 // When the plan can't run a model, the run moves to the next one down instead of failing.
-export const MODEL_FALLBACK = {[FABLE]: OPUS, [OPUS]: OPUS_55, [OPUS_55]: SONNET};
+export const MODEL_FALLBACK = {[FABLE]: OPUS, [OPUS]: OPUS_55, [OPUS_55]: SONNET, [SONNET]: SONNET_55};
 // no credits for it, not on the plan, unknown to this account, or refused because the account keeps no data (Opus 5.6)
 export const PLAN_BLOCKED = /requires usage credits|not available on your (current )?plan|does not have access to (this )?model|model .* is not available|issue with the selected model|may not have access to it|data retention/i;
 // models this app session already found blocked: later agents skip straight to the fallback

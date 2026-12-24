@@ -27,15 +27,19 @@ test('a whole video fits in ten minutes, however badly every step runs', () => {
   assert.ok(MAX_ITERATIONS >= 2 && CRITIQUE_MS < ITERATION_MS[1], 'the second iteration always has room for a critique');
 });
 
-test('each iteration has its own limit, and time saved goes to the next one', () => {
+test('each iteration has its own limit, and time saved goes to the next one', (t) => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout', 'setInterval']}); // the test's own clock: a busy Mac cannot make it late, and every number is exact
   const it = new Iterations({ms: [1000, 500, 100], prep: 300});
   assert.equal(it.n, 0);
-  assert.ok(it.remaining() > 280 && it.remaining() <= 300);
-  assert.ok(it.ahead() > 1280 && it.ahead() <= 1300);
+  assert.equal(it.remaining(), 300);
+  assert.equal(it.ahead(), 1300);
+  t.mock.timers.tick(40);
+  assert.equal(it.remaining(), 260);
   it.next();
-  assert.ok(it.remaining() > 1280 && it.remaining() <= 1300);
+  assert.equal(it.remaining(), 1260);
   it.next(); it.next();
-  assert.ok(it.last && it.remaining() > 1850 && it.remaining() <= 1900, 'nothing saved is lost');
+  assert.ok(it.last);
+  assert.equal(it.remaining(), 1860, 'nothing saved is lost');
   assert.equal(it.ahead(), 0);
   it.close();
 });
@@ -55,16 +59,20 @@ test('iterations run one after another by themselves and then end', async () => 
   assert.equal(it.next(), false);
 });
 
-test('finishing early starts the next iteration with its own time and what was saved; waiting for the user does not count', async () => {
+test('finishing early starts the next iteration with its own time and what was saved; waiting for the user does not count', (t) => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout', 'setInterval']});
   const it = new Iterations({max: 2, ms: 80});
-  await wait(50);
+  t.mock.timers.tick(50);
   assert.equal(it.next(), true);
-  assert.ok(it.remaining() > 60);
+  assert.equal(it.remaining(), 110);
   it.pause();
-  await wait(120);
+  t.mock.timers.tick(5000);
   assert.equal(it.over, false);
+  assert.equal(it.remaining(), 110);
   it.resume();
-  await wait(120);
+  t.mock.timers.tick(109);
+  assert.equal(it.over, false);
+  t.mock.timers.tick(1);
   assert.equal(it.over, true);
   it.close();
 });
@@ -221,6 +229,12 @@ test('no critique starts that cannot finish', async (t) => {
     const r = await s.criticTool(s.spawn('director', 'Director')).handler({});
     assert.match(r.content[0].text, /No time is left for another critique/);
     assert.equal(s.iter.n, 1, 'the iteration goes on with the fixes');
+  });
+  // a busy Mac: the last critique took longer than usual, so the next one needs that much too
+  await s.iterated({max: 3, ms: CRITIQUE_MS}, async () => {
+    s.iter.critiqueMs = CRITIQUE_MS * 3;
+    const r = await s.criticTool(s.spawn('director', 'Director')).handler({});
+    assert.match(r.content[0].text, /No time is left for another critique/);
   });
 });
 

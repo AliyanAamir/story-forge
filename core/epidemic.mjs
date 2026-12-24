@@ -153,7 +153,7 @@ export class Epidemic {
   }
 }
 
-export const EPIDEMIC_RULES = `Epidemic Sound is connected (the epidemic tools): licensed music and sound effects on the user's own subscription. Prefer it over free libraries for music and sound effects.
+export const EPIDEMIC_RULES = `Epidemic Sound is connected (the epidemic tools): licensed music and sound effects on the user's own subscription. Prefer it over free libraries for music and sound effects, unless the brief asks for free or openly licensed music: then use search_free_music only, and no Epidemic track.
 - Music: SearchRecordings with mood, genre, BPM and energy filters from the brief (SearchExternalReferences turns "sounds like <artist or song>" into a reference for SearchRecordings; SearchSimilarToRecording widens a good find). Listen with your judgement against the cut: the mood of the footage, the pace of the edit, where the hits land.
 - Fit the music to the cut, not the cut to the music: EditRecording with targetDurationMs = the video length, pinning the drop or chorus at the hero moment with requiredRegionsAtOffsets; poll PollEditRecordingJob until COMPLETED, then DownloadRecordingEdit. DownloadRecording gives the full track or its stems.
 - Sound effects: SearchSoundEffects for each real moment (a cap twisting, a spray, glass, a page turn, a riser into the reveal, a low hit on the logo). About 3-6 effects per 30 s, each on a real moment, never a whoosh on every cut.

@@ -53,15 +53,31 @@ export function findEvents(stats, rate = RATE) {
   return {cuts, flashes, blacks};
 }
 
-// Up to `max` moments worth looking at: just before and after cuts, drops and flashes, then evenly spaced fill.
-export function pickMoments({duration, cuts = [], drops = [], flashes = []}, max = 36) {
+// Up to `max` moments worth looking at. Always the opening and the ending, and the moments the caller names (must);
+// then just before and after cuts, drops and flashes; the rest goes where nobody has looked yet. A busy video has more
+// events than frames: those are thinned over its whole length. (Keeping the first ones left the Critic of a real reel
+// without a frame before 3.7 s or after 30.5 s, and it marked the hook down as empty.)
+export function pickMoments({duration, cuts = [], drops = [], flashes = [], must = []}, max = 36) {
   const m = [];
   const add = (at, why) => at >= 0 && at < duration && !m.some((x) => Math.abs(x.at - at) < 0.15) && m.push({at: +at.toFixed(2), why});
-  for (const d of drops) (add(d - 0.3, `before the drop at ${d}s`), add(d + 0.15, `on the drop at ${d}s`));
-  for (const f of flashes) add(f, `flash at ${f}s`);
-  for (const c of cuts.slice(0, 22)) (add(c - 0.1, `end of the shot before the cut at ${c}s`), add(c + 0.12, `start of the shot after the cut at ${c}s`));
-  for (let i = 0; m.length < max && i < 40; i++) add((duration * (i + 0.5)) / 40, 'regular sample');
-  return m.sort((a, b) => a.at - b.at).slice(0, max);
+  for (const x of must.slice(0, Math.floor(max / 3))) add(x.at, x.why);
+  for (const at of [0.3, 1.5]) add(at, 'opening');
+  add(duration - 0.4, 'ending');
+  const events = [
+    ...drops.flatMap((d) => [[d - 0.3, `before the drop at ${d}s`], [d + 0.15, `on the drop at ${d}s`]]),
+    ...flashes.map((f) => [f, `flash at ${f}s`]),
+    ...cuts.flatMap((c) => [[c - 0.1, `end of the shot before the cut at ${c}s`], [c + 0.12, `start of the shot after the cut at ${c}s`]]),
+  ].sort((a, b) => a[0] - b[0]);
+  const room = Math.floor((max - m.length) * 0.75);
+  const kept = events.length <= room ? events : Array.from({length: room}, (_, i) => events[Math.floor((i * events.length) / room)]);
+  for (const [at, why] of kept) add(at, why);
+  while (m.length < max) {
+    const at = [0, ...m.map((x) => x.at).sort((a, b) => a - b), duration];
+    const i = at.slice(1).reduce((best, t, k) => (t - at[k] > at[best + 1] - at[best] ? k : best), 0);
+    if (at[i + 1] - at[i] < 0.4) break;
+    add((at[i] + at[i + 1]) / 2, 'regular sample');
+  }
+  return m.sort((a, b) => a.at - b.at);
 }
 
 // What yt-dlp saved about the post: track and artist when the platform names them, caption, tags.
@@ -76,7 +92,7 @@ export function readInfo(file) {
   }
 }
 
-export async function analyzeReference(dir, file, {say = () => {}, max} = {}) {
+export async function analyzeReference(dir, file, {say = () => {}, max, must} = {}) {
   const info = await P.probe(file);
   if (!info.hasVideo || !info.duration) throw new Error('That file has no video to study');
   const folder = path.join(dir, '.cache', 'refs', path.basename(file).replace(/\W+/g, '_'));
@@ -105,7 +121,7 @@ export async function analyzeReference(dir, file, {say = () => {}, max} = {}) {
   const onBeat = cuts.filter((c) => audio.beats.some((b) => Math.abs(b - c) <= 2 / RATE));
   const shots = [0, ...cuts].map((s, i, all) => ({start: s, end: +(all[i + 1] ?? info.duration).toFixed(2)}));
   say(`Found ${cuts.length} cuts${audio.bpm ? `, ${audio.bpm} BPM` : ''}${audio.drops.length ? `, drops at ${audio.drops.join('s, ')}s` : ''}. Grabbing frames…`);
-  const moments = pickMoments({duration: info.duration, cuts, drops: audio.drops, flashes}, max);
+  const moments = pickMoments({duration: info.duration, cuts, drops: audio.drops, flashes, must}, max);
   const grabbed = moments.map((mo, i) => ({file: path.join(folder, `m${String(i).padStart(2, '0')}-${mo.at.toFixed(2)}s.jpg`), ...mo}));
   const todo = [...grabbed];
   await Promise.all(Array.from({length: 6}, async () => {
