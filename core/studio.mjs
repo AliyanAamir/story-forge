@@ -714,7 +714,7 @@ export class Studio extends EventEmitter {
     if (this.flushed) return; // a closed studio must not overwrite the next one's file
     const write = () => {
       try {
-        const list = [...this.agents.values()].slice(-120).map(({inbox, question, queued, ...a}) => ({...a, log: a.log.slice(-3000), savedAt: Date.now()}));
+        const list = [...this.agents.values()].slice(-120).map(({inbox, news, question, queued, ...a}) => ({...a, log: a.log.slice(-3000), savedAt: Date.now()}));
         fs.mkdirSync(path.dirname(this.agentsFile()), {recursive: true});
         const tmp = `${this.agentsFile()}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(list));
@@ -899,6 +899,8 @@ export class Studio extends EventEmitter {
         for (const a of running()) {
           // a Scout the user started on its own is not part of this job
           if (isLead(a) || (a.role === 'scout' && !a.parent)) continue;
+          // a story plan that is nearly written is worth more than a clean cut: it may finish during iteration 1
+          if (!n && a.name === 'Story Architect') continue;
           this.stoppers?.get(a.id)?.abort();
           if (a.question) this.answer(a.question.id, '(no answer: the iteration ran out of time)');
           this.update(a, {type: 'error', text: `${n ? `Iteration ${n}` : 'Preparation'} ran out of time. What was finished is kept.`});
@@ -1025,6 +1027,8 @@ export class Studio extends EventEmitter {
       let r = it && !['ask_user', 'hand_to_director'].includes(t.name) ? await it.race(Promise.resolve(t.handler(args, extra))) : await t.handler(args, extra);
       if (r === Iterations.TIME_UP) r = {content: [{type: 'text', text: 'This step ran out of time and was stopped. What it finished is kept: check get_timeline before you redo anything.'}], isError: true};
       if (it) r = {...r, content: [...(r.content ?? []), {type: 'text', text: it.note(agent.id)}]};
+      const news = agent.news?.splice(0) ?? [];
+      if (news.length) r = {...r, content: [...(r.content ?? []), {type: 'text', text: news.join('\n')}]};
       const notes = agent.inbox?.splice(0) ?? [];
       return notes.length ? {...r, content: [...(r.content ?? []), {type: 'text', text: `Message from the user while you work (follow it):\n${notes.join('\n')}`}]} : r;
     }}));
@@ -2847,7 +2851,10 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     const heard = await this.heard();
     const taste = this.taste({query: brief.slice(0, 400), k: 3});
     const media = this.project.media.filter((m) => ['video', 'audio', 'image'].includes(m.type) && !/^media\/(sfx|es-|music-)/.test(m.src)).slice(0, 60);
-    const r = await this.drive(architect, SY.storyArchitect({...this.common(architect, brief), model: architect.model, rules: this.rules.director, brief, directions, media, existing, heard, taste, assets: this.resolveAssets(srcs), timeline: this.project.clips.length ? T.describe(this.project) : null, mcpServers: {studio: server}, mcpTools: look.map((t) => `mcp__studio__${t.name}`)}));
+    const common = this.common(architect, brief);
+    // on the clock it has what it needs in its brief: looking up a playbook took a quarter of the preparation
+    if (this.iter) delete common.extra.skills;
+    const r = await this.drive(architect, SY.storyArchitect({...common, model: architect.model, rules: this.rules.director, brief, directions, media, existing, heard, taste, assets: this.resolveAssets(srcs), timeline: this.project.clips.length ? T.describe(this.project) : null, mcpServers: {studio: server}, mcpTools: look.map((t) => `mcp__studio__${t.name}`)}));
     if (!r.output?.beats) throw new Error('The Story Architect returned no plan');
     const {plan, fixed} = SY.normalizeStory(r.output);
     SY.saveStory(this.dir, plan);
@@ -2872,7 +2879,10 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
       say('The Story Architect is writing the story plan…');
       const started = change ? null : ahead;
       ahead = null;
-      const {plan, fixed} = (await started?.catch(() => null)) ?? (await this.storyPlan({brief: change ? `${brief}\n\nRevise the plan: ${change}` : brief, parent: agent, assets: srcs()}));
+      const early = await started?.catch(() => null);
+      // it was stopped by the clock: the video is being made by now, and a plan from zero would come too late for it
+      if (started && !early && this.iter?.n) throw new Error('The story plan did not finish in time: go on with the brief');
+      const {plan, fixed} = early ?? (await this.storyPlan({brief: change ? `${brief}\n\nRevise the plan: ${change}` : brief, parent: agent, assets: srcs()}));
       attach([{title: 'Story plan (story.json)', prompt: SY.storyCard(plan)}]);
       return {card: SY.storyCard(plan), fixed, plan};
     }));
@@ -3203,7 +3213,8 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
     let board = [];
     // the story is written from the user's own words while the Orchestrator reads them, instead of after it
     const ahead = SP.readStory(this.dir) ? null : this.storyPlan({brief: goal, directions, parent: agent, assets: srcs});
-    ahead?.catch(() => {});
+    let story = null, waiting = null; // waiting: takes the plan when the Director had to start without it
+    ahead?.then(({plan}) => ((story = plan), waiting?.(plan)), () => {});
     // and the footage is measured now, so the Editor's first look at it is instant
     (async () => {
       for (const m of this.project.media.filter((x) => x.type === 'video').slice(0, 8)) if (!this.runSignal().aborted) await measureMedia(this.dir, m).catch(() => {});
@@ -3254,7 +3265,16 @@ ${cs.map((c) => `- ${c.name}: ${c.description || '(see the references)'}. Refere
         brief: z.string().describe('The goal in the user\'s words, format, length, platform, research findings, reference breakdown, asset paths'),
         tasks: z.array(z.object({title: z.string(), owner: z.string(), detail: z.string().optional()})).optional().describe('Default: every open task on the board'),
       }, guard(async ({brief, tasks}) => {
-        const plan = (await ahead?.catch(() => null))?.plan;
+        // the preparation waits for the plan; once it is over the Director starts, and gets the plan when it is there
+        if (ahead && !story && this.iter?.n === 0) {
+          const {signal} = this.iter;
+          await Promise.race([ahead.catch(() => {}), new Promise((res) => (signal.aborted ? res() : signal.addEventListener('abort', res, {once: true})))]);
+        }
+        const plan = story;
+        if (!plan) waiting = (late) => {
+          const lead = [...this.agents.values()].find((a) => a.name === 'Director' && a.parent === agent.id && a.status === 'running');
+          if (lead) (lead.news ??= []).push(`The Story Architect has finished the story plan. Keep what is already made, and use the plan for the order, the payoff and your next fixes:\n${SY.storyCard(late)}`);
+        };
         if (plan && !directions.some((d) => d.title.startsWith('Story plan'))) directions = [...directions, {title: 'Story plan (story.json)', prompt: SY.storyCard(plan)}];
         if (this.iter?.n === 0) this.iter.next(); // preparation is over
         say('Handing the reel to the Director…');

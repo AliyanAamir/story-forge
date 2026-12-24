@@ -18,6 +18,7 @@ const studio = (t) => {
   t.after(() => (s.close(), fs.rmSync(dir, {recursive: true, force: true})));
   return s;
 };
+const STORY = {premise: 'nobody checks', archetype: 'problem-agitate-solve', length: 30, hooks: [{line: 'Nobody checks', visual: '', type: 'bold-claim'}], beats: [{name: 'hook', at: 0, line: 'x', visual: '', intent: '', intensity: 1}], loops: [], payoff: {at: 20, what: 'the check'}, ending: 'cta', exemplars: []};
 const never = async function* () { yield {type: 'text', text: 'working'}; await new Promise(() => {}); };
 
 test('a whole video fits in ten minutes, however badly every step runs', () => {
@@ -161,6 +162,54 @@ test('a critique is the next iteration, however many Directors there were, and t
     assert.equal(s.iter.n, 2);
     const r = await run('Director');
     assert.match(r.content[0].text, /last iteration/);
+  });
+});
+
+// The first run with real models: the plan needed 100 s, was cut at 90 s, written again from zero, and the Director
+// never saw it.
+test('a story plan that needs longer than the preparation goes on, and reaches the Director at work', async (t) => {
+  const s = studio(t), tools = {};
+  let plans = 0;
+  const {withUser} = s;
+  s.withUser = (a, list) => (tools[a.name] = withUser.call(s, a, list));
+  const use = (who, name, args = {}) => tools[who].find((x) => x.name === name).handler(args, {});
+  s.storyPlan = async () => {
+    plans++;
+    const a = s.spawn('director', 'Story Architect', {parent: 'o'});
+    await wait(400);
+    assert.equal(a.status, 'running', 'the end of the preparation does not stop it');
+    s.update(a, {type: 'done'});
+    return {plan: STORY, fixed: []};
+  };
+  s.directReelRun = async ({directions, parent}) => {
+    assert.equal(directions.length, 0, 'the Director starts without waiting for it');
+    const a = s.spawn('director', 'Director', {parent});
+    s.withUser(a, [{name: 'look', handler: async () => ({content: [{type: 'text', text: 'ok'}]})}]);
+    assert.doesNotMatch(JSON.stringify(await use('Director', 'look')), /finished the story plan/);
+    await wait(500);
+    assert.match(JSON.stringify(await use('Director', 'look')), /finished the story plan.*nobody checks/s);
+    assert.doesNotMatch(JSON.stringify(await use('Director', 'look')), /finished the story plan/, 'told once');
+    s.update(a, {type: 'done'});
+    return {ok: true};
+  };
+  s.drive = async (a) => {
+    const r = await use('Orchestrator', 'hand_to_director', {brief: 'a reel about checking the work'});
+    assert.ok(!r.isError, r.content[0].text);
+    s.update(a, {type: 'done'});
+    return {type: 'done', text: 'done'};
+  };
+  await s.iterated({prep: 100, ms: 3000}, () => s.orchestrateRun({goal: 'a reel about checking the work'})).catch((e) => { if (!/git|commit/i.test(e.message)) throw e; });
+  assert.equal(plans, 1, 'written once');
+});
+
+test('a story plan the clock stopped is not written again from zero', async (t) => {
+  const s = studio(t);
+  s.storyPlan = () => assert.fail('started over');
+  await s.iterated({prep: 20, ms: 2000}, async () => {
+    const tool = s.storyTool(s.spawn('orchestrator', 'Orchestrator'), () => {}, () => {}, () => [], wait(60).then(() => Promise.reject(new Error('stopped'))));
+    const r = await tool.handler({brief: 'a reel about checking the work'}, {});
+    assert.ok(r.isError);
+    assert.match(r.content[0].text, /go on with the brief/);
   });
 });
 

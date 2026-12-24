@@ -882,8 +882,10 @@ async function shutdown() {
 }
 
 app.on('before-quit', (e) => {
-  if (quitting) return;
+  // also for a second quit while the first is still saving: letting that one through ended the app halfway through
+  // the save. shutdown() ends it itself, with app.exit, which does not come through here.
   e.preventDefault();
+  if (quitting) return;
   quitting = true;
   if (alive()) win.hide();
   shutdown().catch((err) => console.error('Shutdown:', err)).finally(() => app.exit(0));
